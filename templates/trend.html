@@ -1,0 +1,161 @@
+{% extends "base.html" %}
+{% block title %}趋势检验 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>水文趋势检验</h1>
+    <div class="subtitle">Mann-Kendall 非参数趋势检验 · Sen's slope 稳健斜率 · 年度演变与自相关</div>
+</div>
+
+<div class="fc-layout">
+    <div class="fc-sidebar">
+        <h3>分析参数</h3>
+        <div class="form-group">
+            <label for="tr-station">监测站点</label>
+            <select id="tr-station" class="form-control">
+                {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="tr-type">数据类型</label>
+            <select id="tr-type" class="form-control">
+                {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}（{{ t.unit }}）</option>{% endfor %}
+            </select>
+        </div>
+        <div class="model-info">显著性水平 α = {{ alpha }}，双侧检验。数据不足或序列过短时部分分析不可用。</div>
+        <button id="tr-run" class="btn btn-primary btn-lg">执行趋势检验</button>
+    </div>
+
+    <div>
+        <div id="tr-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.6rem;">正在计算统计量…</p></div>
+        <div id="tr-init" class="card"><div class="card-body"><div class="empty-state"><p>选择站点与数据类型后执行趋势检验</p></div></div></div>
+        <div id="tr-result" style="display:none;">
+            <div id="tr-verdict"></div>
+            <div class="metrics-grid" id="tr-metrics"></div>
+            <div class="chart-grid-2">
+                <div class="chart-wrapper"><canvas id="tr-yearly"></canvas><div class="chart-title">年度均值演变（柱：逐年均值；线：整体趋势）</div></div>
+                <div class="chart-wrapper"><canvas id="tr-acf"></canvas><div class="chart-title">自相关系数（滞后 1~12）</div></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>Mann-Kendall 检验结果</h3></div>
+                <div class="card-body" id="tr-mk-table"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>序列特征值</h3></div>
+                <div class="card-body" id="tr-desc"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+const unitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+let chartY = null, chartA = null;
+
+function showError(msg) {
+    document.getElementById('tr-verdict').innerHTML = `<div class="verdict verdict-red">${msg}</div>`;
+    document.getElementById('tr-result').style.display = 'block';
+}
+
+document.getElementById('tr-run').addEventListener('click', async function () {
+    const sid = document.getElementById('tr-station').value;
+    const tid = document.getElementById('tr-type').value;
+    document.getElementById('tr-loading').style.display = 'block';
+    document.getElementById('tr-init').style.display = 'none';
+    document.getElementById('tr-result').style.display = 'none';
+    try {
+        const resp = await fetch(`/api/analysis/full/${sid}/${tid}`);
+        const d = await resp.json();
+        if (!resp.ok) { showError(d.error || '分析失败'); return; }
+        render(d);
+    } catch (e) {
+        showError('请求异常：' + e.message);
+    } finally {
+        document.getElementById('tr-loading').style.display = 'none';
+    }
+});
+
+function render(d) {
+    const mk = d.trend.mann_kendall;
+    const ss = d.trend.sen_slope;
+    const desc = d.describe;
+    const unit = unitMap[d.data_type] || '';
+
+    // 结论框
+    const cls = mk.significant ? (mk.direction === '上升' ? 'verdict-green' : 'verdict-red')
+                               : (mk.direction === '平稳' ? '' : 'verdict-orange');
+    document.getElementById('tr-verdict').innerHTML = `
+        <div class="verdict ${cls}">
+            <strong>${d.station_name}·${d.type_label}</strong>：${mk.trend}。
+            ${ss.slope_per_year !== 0 ? `Sen 斜率 ${ss.slope_per_year.toFixed(4)}/年，` : ''}
+            ${d.trend.yearly.annual_change !== null ? `年均变化 ${d.trend.yearly.annual_change >= 0 ? '+' : ''}${d.trend.yearly.annual_change}。` : ''}
+        </div>`;
+
+    document.getElementById('tr-metrics').innerHTML = `
+        <div class="metric-card"><div class="metric-value">${mk.z.toFixed(3)}</div><div class="metric-label">检验统计量 Z</div></div>
+        <div class="metric-card"><div class="metric-value">${mk.p_value.toFixed(4)}</div><div class="metric-label">双侧 p 值</div></div>
+        <div class="metric-card"><div class="metric-value">${mk.tau.toFixed(3)}</div><div class="metric-label">Kendall tau</div></div>
+        <div class="metric-card"><div class="metric-value" style="font-size:1rem;">${ss.slope_per_year.toFixed(4)}</div><div class="metric-label">年化斜率</div></div>
+        <div class="metric-card"><div class="metric-value">${desc.count}</div><div class="metric-label">观测数</div></div>`;
+
+    // 年度均值图
+    if (chartY) chartY.destroy();
+    const y = d.trend.yearly;
+    chartY = new Chart(document.getElementById('tr-yearly'), {
+        type: 'bar',
+        data: {
+            labels: y.years.map(x => x + '年'),
+            datasets: [
+                { type: 'bar', label: '年度均值', data: y.values, backgroundColor: '#c9d8dd', borderColor: '#2e6f95', borderWidth: 1, borderRadius: 2 },
+                { type: 'line', label: '线性趋势', data: y.values, borderColor: '#b03a2e', borderWidth: 2, pointRadius: 3, tension: 0.2, borderDash: [5, 4] },
+            ]
+        },
+        options: { responsive: true, plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
+            scales: { y: { beginAtZero: false, title: { display: true, text: unit } } } }
+    });
+
+    // 自相关图
+    if (chartA) chartA.destroy();
+    const acf = d.autocorr || [];
+    chartA = new Chart(document.getElementById('tr-acf'), {
+        type: 'bar',
+        data: { labels: acf.map(x => x.lag), datasets: [{ label: 'ACF', data: acf.map(x => x.acf), backgroundColor: acf.map(x => (x.acf !== null && Math.abs(x.acf) > 0.4) ? '#b03a2e' : '#8fa9a4'), borderRadius: 2 }] },
+        options: { responsive: true, plugins: { legend: { display: false } },
+            scales: { y: { min: -1, max: 1, title: { display: true, text: '相关系数' } } } }
+    });
+
+    // MK 表
+    document.getElementById('tr-mk-table').innerHTML = `
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>指标</th><th>统计量</th><th>说明</th></tr></thead>
+        <tbody>
+            <tr><td>样本量 n</td><td class="num">${mk.n}</td><td>有效观测数</td></tr>
+            <tr><td>检验统计量 S</td><td class="num">${mk.s}</td><td>同向对与反向对之差</td></tr>
+            <tr><td>Kendall tau</td><td class="num">${mk.tau}</td><td>秩相关强度（-1~1）</td></tr>
+            <tr><td>标准化 Z</td><td class="num">${mk.z}</td><td>|Z| &gt; 1.96 即显著（α=0.05）</td></tr>
+            <tr><td>p 值</td><td class="num">${mk.p_value}</td><td>${mk.p_value < 0.05 ? '小于 α，趋势显著' : '大于 α，趋势不显著'}</td></tr>
+            <tr><td>Sen 斜率（步）</td><td class="num">${ss.slope_per_step}</td><td>相邻日差中位数</td></tr>
+            <tr><td>Sen 斜率（年）</td><td class="num">${ss.slope_per_year}</td><td>折算为年变化量</td></tr>
+        </tbody></table></div>`;
+
+    // 描述统计
+    document.getElementById('tr-desc').innerHTML = `
+        <div class="detail-grid">
+            <div class="detail-item"><div class="k">均值</div><div class="v">${desc.mean} ${unit}</div></div>
+            <div class="detail-item"><div class="k">标准差</div><div class="v">${desc.std} ${unit}</div></div>
+            <div class="detail-item"><div class="k">变差系数 Cv</div><div class="v">${desc.cv === null ? '—' : desc.cv}</div></div>
+            <div class="detail-item"><div class="k">偏度 Cs</div><div class="v">${desc.skewness === null ? '—' : desc.skewness}</div></div>
+            <div class="detail-item"><div class="k">峰度 Ck</div><div class="v">${desc.kurtosis === null ? '—' : desc.kurtosis}</div></div>
+            <div class="detail-item"><div class="k">最小值</div><div class="v">${desc.minimum} ${unit}</div></div>
+            <div class="detail-item"><div class="k">最大值</div><div class="v">${desc.maximum} ${unit}</div></div>
+            <div class="detail-item"><div class="k">中位数</div><div class="v">${desc.median} ${unit}</div></div>
+            <div class="detail-item"><div class="k">P10 / P90</div><div class="v">${desc.q05} / ${desc.q95}</div></div>
+            <div class="detail-item"><div class="k">时间范围</div><div class="v" style="font-size:0.78rem;">${desc.start_date} ~ ${desc.end_date}</div></div>
+        </div>`;
+
+    document.getElementById('tr-result').style.display = 'block';
+}
+})();
+</script>
+{% endblock %}

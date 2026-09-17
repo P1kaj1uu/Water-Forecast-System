@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}训练档案 - 水利预测预警系统{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>模型训练档案</h1>
+    <div class="subtitle">记录训练数据范围、验证区间、质量评分和候选模型误差</div>
+</div>
+
+{% if records %}
+{% for r in records %}
+<div class="card training-record">
+    <div class="card-header">
+        <h3>训练批次 #{{ r.id }} · {{ stations.get(r.station_id, r.station_id) }} · {{ data_types.get(r.data_type, r.data_type) }}</h3>
+        <span>{{ r.created_at }}</span>
+    </div>
+    <div class="card-body">
+        <div class="quality-summary">
+            <span>选用模型：<strong>{{ r.selected_model }}</strong></span>
+            <span>训练集：{{ r.train_start }} 至 {{ r.train_end }}（{{ r.training_count }} 条）</span>
+            <span>验证集：{{ r.validation_start }} 至 {{ r.validation_end }}（{{ r.validation_count }} 条）</span>
+            <span>质量评分：{{ r.quality_score }}</span>
+        </div>
+        <div class="table-wrapper compact-table">
+            <table class="data-table">
+                <thead><tr><th>候选模型</th><th>状态</th><th>MAE</th><th>RMSE</th><th>MAPE</th><th>NSE</th></tr></thead>
+                <tbody>{% for m in r.metrics %}<tr>
+                    <td>{{ m.model_name }}</td>
+                    <td>{% if m.status == 'success' %}<span class="tag tag-green">通过</span>{% else %}<span class="tag tag-red" title="{{ m.message }}">未通过</span>{% endif %}</td>
+                    <td>{{ m.mae if m.status == 'success' else '-' }}</td>
+                    <td>{{ m.rmse if m.status == 'success' else '-' }}</td>
+                    <td>{{ ("%.2f%%"|format(m.mape)) if m.mape is not none else '-' }}</td>
+                    <td>{{ m.nse if m.nse is not none else '-' }}</td>
+                </tr>{% endfor %}</tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endfor %}
+{% else %}
+<div class="card"><div class="empty-state"><p>尚无训练记录。导入实测数据后，在“预测分析”执行一次预测即可形成档案。</p></div></div>
+{% endif %}
+{% endblock %}

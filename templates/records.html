@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block title %}预测档案 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>预测档案</h1>
+    <div class="subtitle">历史预测执行记录 · 参数回看 · 结果导出</div>
+</div>
+
+<!-- 档案概览 -->
+<div class="dash-stats" id="archive-stats">
+    <div class="dash-card blue"><div class="num">—</div><div class="lbl">执行总次数</div></div>
+    <div class="dash-card"><div class="num">—</div><div class="lbl">模型种类</div></div>
+    <div class="dash-card ok"><div class="num">—</div><div class="lbl">平均步长(天)</div></div>
+    <div class="dash-card"><div class="num" style="font-size:1.05rem;">—</div><div class="lbl">最近执行</div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>筛选条件</h3></div>
+    <div class="card-body">
+        <div class="filter-bar">
+            <select id="rc-station" class="form-control">
+                <option value="">全部站点</option>
+                {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+            <select id="rc-type" class="form-control">
+                <option value="">全部类型</option>
+                {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}
+            </select>
+            <select id="rc-model" class="form-control">
+                <option value="">全部模型</option>
+                {% for m in models %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+            </select>
+            <button id="rc-filter" class="btn btn-primary">查询</button>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>记录列表</h3><span class="card-tools" id="rc-count"></span></div>
+    <div class="card-body" id="rc-list">
+        <div class="empty-state"><p>正在加载…</p></div>
+    </div>
+</div>
+
+<script>
+(function(){
+const typeMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.label }}",{% endfor %} };
+const stationMap = { {% for s in stations %}"{{ s.id }}": "{{ s.name }}",{% endfor %} };
+
+async function load() {
+    const q = new URLSearchParams({
+        station: document.getElementById('rc-station').value,
+        type: document.getElementById('rc-type').value,
+        model: document.getElementById('rc-model').value,
+        limit: 200,
+    });
+    const recs = await fetch('/api/records?' + q).then(r => r.json());
+    const box = document.getElementById('rc-list');
+    document.getElementById('rc-count').textContent = '共 ' + recs.length + ' 条';
+    // 档案概览
+    const models = new Set(recs.map(r => r.model_used));
+    const avgPeriods = recs.length ? Math.round(recs.reduce((a, r) => a + r.periods, 0) / recs.length) : 0;
+    document.getElementById('archive-stats').innerHTML = `
+        <div class="dash-card blue"><div class="num">${recs.length}</div><div class="lbl">执行总次数</div></div>
+        <div class="dash-card"><div class="num">${models.size}</div><div class="lbl">模型种类</div></div>
+        <div class="dash-card ok"><div class="num">${avgPeriods}</div><div class="lbl">平均步长(天)</div></div>
+        <div class="dash-card"><div class="num" style="font-size:1.05rem;">${recs.length ? recs[0].created_at.slice(0, 16) : '—'}</div><div class="lbl">最近执行</div></div>`;
+    if (!recs.length) { box.innerHTML = '<div class="empty-state"><p>暂无预测记录</p><a href="/forecast" class="btn btn-primary">前往预测分析</a></div>'; return; }
+    box.innerHTML = `<div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>#</th><th>站点</th><th>类型</th><th>模型</th><th>步长</th><th>预测均值</th><th>执行时间</th><th class="col-actions">操作</th></tr></thead><tbody>` +
+        recs.map(r => {
+            const vals = (r.result && r.result.values) || [];
+            const avg = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2) : '—';
+            return `<tr>
+                <td class="num">${r.id}</td>
+                <td>${stationMap[r.station_id] || r.station_id}</td>
+                <td>${typeMap[r.data_type] || r.data_type}</td>
+                <td><span class="tag tag-blue">${r.model_used}</span></td>
+                <td class="num">${r.periods}</td>
+                <td class="num">${avg}</td>
+                <td style="font-size:0.74rem;">${r.created_at}</td>
+                <td class="col-actions">
+                    <a class="btn btn-sm btn-outline" href="/records/${r.id}">详情</a>
+                    <a class="btn btn-sm btn-outline" href="/api/forecast/${r.id}/export">报告</a>
+                    <button class="btn btn-sm btn-danger" onclick="del(${r.id})">删除</button>
+                </td></tr>`;
+        }).join('') + '</tbody></table></div>';
+}
+
+async function del(id) {
+    if (!confirm('确认删除预测记录 #' + id + '？')) return;
+    const resp = await fetch('/api/records/delete/' + id, { method: 'POST' });
+    const d = await resp.json();
+    if (d.ok) load(); else alert('删除失败');
+}
+
+document.getElementById('rc-filter').addEventListener('click', load);
+load();
+
+window.del = del;
+})();
+</script>
+{% endblock %}

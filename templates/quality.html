@@ -1,0 +1,66 @@
+{% extends "base.html" %}
+{% block title %}数据质量 - 水利预测预警系统{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>数据质量与来源档案</h1>
+    <div class="subtitle">核查观测序列完整性、异常点和每次文件导入记录</div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>序列质量检查</h3></div>
+    <div class="card-body">
+        <form method="GET" class="filter-bar">
+            <select name="station" class="form-control" required>
+                <option value="">选择站点</option>
+                {% for s in stations %}<option value="{{ s.id }}" {% if filters.station == s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+            </select>
+            <select name="type" class="form-control" required>
+                <option value="">选择要素</option>
+                {% for t in data_types %}<option value="{{ t.id }}" {% if filters.type == t.id %}selected{% endif %}>{{ t.label }}（{{ t.unit }}）</option>{% endfor %}
+            </select>
+            <button class="btn btn-primary" type="submit">执行检查</button>
+        </form>
+    </div>
+</div>
+
+{% if report %}
+<div class="metrics-grid">
+    <div class="metric-card"><div class="metric-value">{{ report.quality_score }}</div><div class="metric-label">质量评分</div></div>
+    <div class="metric-card"><div class="metric-value">{{ report.coverage_rate }}%</div><div class="metric-label">日序列覆盖率</div></div>
+    <div class="metric-card"><div class="metric-value">{{ report.missing_count }}</div><div class="metric-label">缺测天数</div></div>
+    <div class="metric-card"><div class="metric-value">{{ report.outlier_count }}</div><div class="metric-label">待复核异常点</div></div>
+</div>
+<div class="card">
+    <div class="card-header"><h3>检查结论：{{ report.status }}</h3><span>{{ report.start_date or '-' }} 至 {{ report.end_date or '-' }}</span></div>
+    <div class="card-body">
+        <div class="quality-summary">
+            <span>有效记录 {{ report.record_count }} 条</span>
+            <span>均值 {{ report.mean or '-' }}</span>
+            <span>最小值 {{ report.minimum or '-' }}</span>
+            <span>最大值 {{ report.maximum or '-' }}</span>
+        </div>
+        <ul>{% for issue in report.issues %}<li>{{ issue }}</li>{% endfor %}</ul>
+        <p class="form-help">异常点采用四分位距统计识别，仅作为复核提示，不会自动修改原始观测值。</p>
+    </div>
+</div>
+{% endif %}
+
+<div class="card">
+    <div class="card-header"><h3>文件导入档案</h3></div>
+    {% if imports %}
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead><tr><th>导入时间</th><th>文件</th><th>来源</th><th>提供单位</th><th>总行数</th><th>入库</th><th>拒绝</th><th>经办人</th></tr></thead>
+            <tbody>{% for r in imports %}<tr>
+                <td>{{ r.imported_at }}</td><td>{{ r.file_name }}</td><td>{{ r.source_name }}</td>
+                <td>{{ r.source_org or '-' }}</td><td>{{ r.total_rows }}</td>
+                <td><span class="tag tag-green">{{ r.accepted_rows }}</span></td>
+                <td><span class="tag {% if r.rejected_rows %}tag-red{% else %}tag-green{% endif %}">{{ r.rejected_rows }}</span></td>
+                <td>{{ r.collected_by or '-' }}</td>
+            </tr>{% endfor %}</tbody>
+        </table>
+    </div>
+    {% else %}<div class="empty-state"><p>暂无文件导入档案</p></div>{% endif %}
+</div>
+{% endblock %}
+

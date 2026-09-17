@@ -1,0 +1,188 @@
+{% extends "base.html" %}
+{% block title %}缺测插补 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>缺测检测与插补</h1>
+    <div class="subtitle">检测缺测缺口 · 交叉验证选择方法 · 预览插补结果并导出（不写回观测表）</div>
+</div>
+
+<div class="fc-layout">
+    <div class="fc-sidebar">
+        <h3>插补参数</h3>
+        <div class="form-group">
+            <label for="im-station">监测站点</label>
+            <select id="im-station" class="form-control">
+                {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="im-type">数据类型</label>
+            <select id="im-type" class="form-control">
+                {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}（{{ t.unit }}）</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="im-method">插补方法</label>
+            <select id="im-method" class="form-control">
+                {% for m in methods %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+            </select>
+            <div class="model-info" id="im-method-desc"></div>
+        </div>
+        <button id="im-run" class="btn btn-primary btn-lg">检测并插补</button>
+        <button id="im-compare" class="btn btn-outline btn-lg" style="margin-top:0.5rem;">交叉验证对比方法</button>
+        <button id="im-export" class="btn btn-outline btn-lg" style="margin-top:0.5rem;display:none;">导出插补结果 CSV</button>
+        <div class="model-info" style="margin-top:0.6rem;">超过 {{ max_gap }} 天的连续缺口不插补；插补值仅导出使用，不写入观测库。</div>
+    </div>
+
+    <div>
+        <div id="im-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.6rem;">正在计算…</p></div>
+        <div id="im-init" class="card"><div class="card-body"><div class="empty-state"><p>选择站点与数据类型，检测缺测并插补</p></div></div></div>
+        <div id="im-result" style="display:none;">
+            <div class="metrics-grid" id="im-metrics"></div>
+            <div id="im-gaps"></div>
+            <div id="im-cv"></div>
+            <div class="chart-wrapper"><canvas id="im-chart"></canvas><div class="chart-title">插补预览（灰=观测，橙=插补）</div></div>
+            <div class="card">
+                <div class="card-header"><h3>插补明细</h3><span class="card-tools"><span class="tag tag-orange">仅预览</span></span></div>
+                <div class="card-body" id="im-list"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+const mDesc = { {% for m in methods %}"{{ m.id }}": "{{ m.desc }}",{% endfor %} };
+const unitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+let chartIm = null;
+
+document.getElementById('im-method').addEventListener('change', function () {
+    document.getElementById('im-method-desc').textContent = mDesc[this.value] || '';
+});
+document.getElementById('im-method-desc').textContent = mDesc['linear'] || '';
+
+function params() {
+    return {
+        station_id: document.getElementById('im-station').value,
+        data_type: document.getElementById('im-type').value,
+        method: document.getElementById('im-method').value,
+    };
+}
+
+document.getElementById('im-run').addEventListener('click', async function () {
+    const p = params();
+    document.getElementById('im-loading').style.display = 'block';
+    document.getElementById('im-init').style.display = 'none';
+    document.getElementById('im-result').style.display = 'none';
+    document.getElementById('im-export').style.display = 'none';
+    try {
+        const resp = await fetch('/api/imputation/preview', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(p),
+        });
+        const d = await resp.json();
+        if (!resp.ok) { alert(d.error || '操作失败'); return; }
+        render(d);
+        document.getElementById('im-export').style.display = 'inline-flex';
+    } catch (e) {
+        alert('请求异常：' + e.message);
+    } finally {
+        document.getElementById('im-loading').style.display = 'none';
+    }
+});
+
+document.getElementById('im-compare').addEventListener('click', async function () {
+    const p = params();
+    document.getElementById('im-loading').style.display = 'block';
+    try {
+        const resp = await fetch('/api/imputation/compare', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(p),
+        });
+        const d = await resp.json();
+        if (!resp.ok) { alert(d.error || '操作失败'); return; }
+        const rows = d.results.map(r => r.status === 'success'
+            ? `<tr><td>${r.method_label}</td><td class="num">${r.rmse}</td><td class="num">${r.mae}</td><td class="num">${r.mape}%</td></tr>`
+            : `<tr><td>${r.method_label}</td><td colspan="3" style="color:var(--ink-3);">不可用</td></tr>`).join('');
+        document.getElementById('im-cv').innerHTML = `
+            <div class="card">
+                <div class="card-header"><h3>交叉验证对比</h3>
+                    <span class="card-tools">${d.best_method ? '<span class="tag tag-green">推荐：' + d.best_method_label + '</span>' : ''}</span></div>
+                <div class="card-body"><div class="table-wrapper"><table class="data-table">
+                <thead><tr><th>方法</th><th>RMSE</th><th>MAE</th><th>MAPE</th></tr></thead><tbody>${rows}</tbody></table></div></div>
+            </div>`;
+    } catch (e) {
+        alert('请求异常：' + e.message);
+    } finally {
+        document.getElementById('im-loading').style.display = 'none';
+    }
+});
+
+document.getElementById('im-export').addEventListener('click', async function () {
+    const p = params();
+    const resp = await fetch('/api/imputation/export', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(p),
+    });
+    if (!resp.ok) { const d = await resp.json(); alert(d.error || '导出失败'); return; }
+    const blob = await resp.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `imputation_${p.station_id}_${p.data_type}.csv`;
+    a.click();
+});
+
+function render(d) {
+    const det = d.detect, pv = d.preview;
+    const unit = unitMap[d.data_type] || '';
+    document.getElementById('im-metrics').innerHTML = `
+        <div class="metric-card"><div class="metric-value">${det.observed_count}</div><div class="metric-label">观测数</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--orange);">${det.missing_count}</div><div class="metric-label">缺测天数</div></div>
+        <div class="metric-card"><div class="metric-value">${det.coverage_rate}%</div><div class="metric-label">覆盖率</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--green);">${pv.filled_count}</div><div class="metric-label">本次插补</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--ink-3);">${pv.remaining_missing}</div><div class="metric-label">剩余未插补</div></div>`;
+
+    // 缺口列表
+    const gapRows = det.gaps.length ? det.gaps.map(g => `
+        <tr><td>${g.start_date}</td><td>${g.end_date}</td><td class="num">${g.length} 天</td>
+        <td>${g.imputable ? '<span class="tag tag-green">可插补</span>' : '<span class="tag tag-red">超长缺口</span>'}</td></tr>`).join('')
+        : '<tr><td colspan="4">序列完整，无缺测</td></tr>';
+    document.getElementById('im-gaps').innerHTML = `
+        <div class="card"><div class="card-header"><h3>缺测缺口</h3><span>${det.gap_count} 段</span></div>
+        <div class="card-body"><div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>起</th><th>止</th><th>长度</th><th>状态</th></tr></thead><tbody>${gapRows}</tbody></table></div></div></div>`;
+
+    // 插补明细表
+    const list = pv.filled.length ? pv.filled.map(f => `<tr><td>${f.date}</td><td class="num">${f.value} ${unit}</td></tr>`).join('')
+        : '<tr><td colspan="2">无插补项</td></tr>';
+    document.getElementById('im-list').innerHTML = `
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>日期</th><th>插补值（${unit}）</th></tr></thead><tbody>${list}</tbody></table></div>`;
+
+    // 图表
+    if (chartIm) chartIm.destroy();
+    const pts = pv.series.filter(x => x.value !== null);
+    chartIm = new Chart(document.getElementById('im-chart'), {
+        type: 'line',
+        data: {
+            datasets: [
+                { label: '观测值', data: pts.filter(x => !x.is_filled).map(x => ({ x: x.date, y: x.value })),
+                  borderColor: '#7d8a86', backgroundColor: 'rgba(125,138,134,0.08)', pointRadius: 0, borderWidth: 1.4, fill: false },
+                { label: '插补值', data: pts.filter(x => x.is_filled).map(x => ({ x: x.date, y: x.value })),
+                  borderColor: '#c05c2c', backgroundColor: 'rgba(192,92,44,0.12)', pointRadius: 2.5, borderWidth: 2, fill: false, spanGaps: true },
+            ]
+        },
+        options: {
+            responsive: true, interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+                tooltip: { callbacks: { label: c => c.dataset.label + '：' + parseFloat(c.parsed.y).toFixed(2) + ' ' + unit } } },
+            scales: { x: { type: 'time', time: { unit: 'month' }, ticks: { maxTicksLimit: 14 } }, y: { title: { display: true, text: unit } } }
+        }
+    });
+
+    document.getElementById('im-result').style.display = 'block';
+}
+})();
+</script>
+{% endblock %}

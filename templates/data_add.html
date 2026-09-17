@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}录入数据 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="breadcrumb"><a href="{{ url_for('data_page') }}">数据管理</a> / 录入数据</div>
+<div class="page-header"><h1>录入水文数据</h1></div>
+
+<div class="card form-card">
+    <div class="card-header"><h3>数据信息</h3></div>
+    <div class="card-body">
+        <form method="POST">
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="station_id">监测站点</label>
+                    <select name="station_id" id="station_id" class="form-control" required>
+                        <option value="">请选择站点</option>
+                        {% for s in stations %}
+                        <option value="{{ s.id }}">{{ s.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="data_type">数据类型</label>
+                    <select name="data_type" id="data_type" class="form-control" required>
+                        <option value="">请选择类型</option>
+                        {% for t in data_types %}
+                        <option value="{{ t.id }}">{{ t.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="record_date">监测日期</label>
+                    <input type="date" name="record_date" id="record_date" class="form-control" value="{{ today }}" required>
+                </div>
+                <div class="form-group">
+                    <label for="value">监测数值</label>
+                    <input type="number" name="value" id="value" class="form-control" step="0.01" placeholder="请输入数值" required>
+                    <div class="hint">径流量：m³/s | 水位：m | 降水量：mm</div>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="source_name">数据来源</label>
+                <input type="text" name="source_name" id="source_name" class="form-control" value="人工观测录入" required maxlength="100">
+                <div class="hint">请填写纸质测报、遥测平台或现场观测等实际来源</div>
+            </div>
+            <div class="form-group">
+                <label for="remark">备注说明</label>
+                <input type="text" name="remark" id="remark" class="form-control" placeholder="如：汛期加密监测、人工观测等" maxlength="200">
+            </div>
+            <div style="display:flex;gap:0.75rem;margin-top:0.5rem;">
+                <button type="submit" class="btn btn-primary btn-lg">保存记录</button>
+                <a href="{{ url_for('data_page') }}" class="btn btn-outline btn-lg">取消返回</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

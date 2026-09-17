@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}预警记录 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>预警记录</h1>
+    <div class="subtitle">历史预警查询 · 态势统计 · 确认闭环</div>
+</div>
+
+<!-- 预警态势仪表 -->
+<div class="dash-stats" id="dash-cards">
+    <div class="dash-card"><div class="num">—</div><div class="lbl">累计触发</div></div>
+    <div class="dash-card warn"><div class="num">—</div><div class="lbl">未确认</div></div>
+    <div class="dash-card danger"><div class="num">—</div><div class="lbl">严重预警</div></div>
+    <div class="dash-card blue"><div class="num">—</div><div class="lbl">最近触发</div></div>
+</div>
+
+<div class="chart-grid-2">
+    <div class="chart-wrapper"><canvas id="alert-sev"></canvas><div class="chart-title">按严重级别分布</div></div>
+    <div class="chart-wrapper"><canvas id="alert-trend"></canvas><div class="chart-title">近 30 天触发趋势</div></div>
+</div>
+
+{% if records %}
+<div class="card">
+    <div class="card-header"><h3>预警明细</h3><span class="card-tools">共 {{ records|length }} 条</span></div>
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead><tr><th>触发时间</th><th>站点</th><th>类型</th><th>预警内容</th><th>实际值</th><th>阈值</th><th>级别</th><th>状态</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+                {% for r in records %}
+                <tr>
+                    <td style="font-size:0.8rem;">{{ r.triggered_at }}</td>
+                    <td>{{ station_map.get(r.station_id, r.station_id) }}</td>
+                    <td>{{ type_map.get(r.data_type, r.data_type) }}</td>
+                    <td style="max-width:260px;text-overflow:ellipsis;overflow:hidden;">{{ r.message }}</td>
+                    <td><strong>{{ "%.2f"|format(r.actual_value) }}</strong></td>
+                    <td>{{ "%.2f"|format(r.threshold) }}</td>
+                    <td>
+                        {% if r.severity == 'critical' %}<span class="tag tag-red">严重</span>
+                        {% elif r.severity == 'warning' %}<span class="tag tag-orange">警告</span>
+                        {% else %}<span class="tag tag-blue">提示</span>{% endif %}
+                    </td>
+                    <td>{% if r.acknowledged %}<span class="tag tag-green">已确认</span>{% else %}<span class="tag tag-orange">未确认</span>{% endif %}</td>
+                    <td class="col-actions">
+                        {% if not r.acknowledged %}
+                        <form action="{{ url_for('alert_acknowledge', record_id=r.id) }}" method="POST" style="display:inline;">
+                            <button type="submit" class="btn btn-sm btn-success">确认</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% else %}
+<div class="card"><div class="card-body"><div class="empty-state"><p>暂无预警记录</p></div></div></div>
+{% endif %}
+
+<script>
+(async function(){
+const sevLabel = { 'critical': '严重', 'warning': '警告', 'info': '提示' };
+const sevColor = { 'critical': '#b03a2e', 'warning': '#c05c2c', 'info': '#2e6f95' };
+let chartSev = null, chartTrend = null;
+
+
+    const d = await fetch('/api/alert-stats?days=30').then(r => r.json());
+    document.getElementById('dash-cards').innerHTML = `
+        <div class="dash-card blue"><div class="num">${d.total}</div><div class="lbl">累计触发</div></div>
+        <div class="dash-card warn"><div class="num">${d.unacknowledged}</div><div class="lbl">未确认</div></div>
+        <div class="dash-card danger"><div class="num">${d.critical}</div><div class="lbl">严重预警</div></div>
+        <div class="dash-card"><div class="num" style="font-size:1.05rem;">${d.last_triggered_at ? d.last_triggered_at.slice(0, 16) : '—'}</div><div class="lbl">最近触发</div></div>`;
+
+    // 级别分布
+    const sev = d.by_severity.length ? d.by_severity : [{ severity: 'info', cnt: 0 }];
+    chartSev = new Chart(document.getElementById('alert-sev'), {
+        type: 'doughnut',
+        data: { labels: sev.map(s => sevLabel[s.severity] || s.severity),
+            datasets: [{ data: sev.map(s => s.cnt),
+                backgroundColor: sev.map(s => sevColor[s.severity] || '#8fa9a4'),
+                borderColor: '#fffdf8', borderWidth: 2 }] },
+        options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { padding: 8, font: { size: 12 } } } }, cutout: '56%' }
+    });
+
+    // 近30天趋势
+    const recent = d.recent || [];
+    chartTrend = new Chart(document.getElementById('alert-trend'), {
+        type: 'bar',
+        data: { labels: recent.map(r => r.d.slice(5)), datasets: [{ label: '触发次数', data: recent.map(r => r.cnt),
+            backgroundColor: '#c9d8dd', borderColor: '#2e6f95', borderWidth: 1, borderRadius: 2 }] },
+        options: { responsive: true, plugins: { legend: { display: false } },
+            scales: { y: { beginAtZero: true, title: { display: true, text: '次数' }, ticks: { precision: 0 } } } }
+    });
+
+})();
+</script>
+{% endblock %}

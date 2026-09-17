@@ -1,0 +1,164 @@
+{% extends "base.html" %}
+{% block title %}频率分析 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>水文频率分析</h1>
+    <div class="subtitle">年极值序列 · 皮尔逊III型频率曲线 · 重现期设计值（Weibull 经验频率）</div>
+</div>
+
+<div class="fc-layout">
+    <div class="fc-sidebar">
+        <h3>分析参数</h3>
+        <div class="form-group">
+            <label for="fq-station">监测站点</label>
+            <select id="fq-station" class="form-control">
+                {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="fq-type">数据类型</label>
+            <select id="fq-type" class="form-control">
+                {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}（{{ t.unit }}）</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="fq-extreme">极值类型</label>
+            <select id="fq-extreme" class="form-control">
+                <option value="max">年最大（洪水）</option>
+                <option value="min">年最小（枯水）</option>
+            </select>
+        </div>
+        <div class="model-info">需至少 5 年极值序列。重现期：{% for p in return_periods %}{{ p }}年{% if not loop.last %} / {% endif %}{% endfor %}</div>
+        <button id="fq-run" class="btn btn-primary btn-lg">执行频率分析</button>
+    </div>
+
+    <div>
+        <div id="fq-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.6rem;">正在拟合频率曲线…</p></div>
+        <div id="fq-init" class="card"><div class="card-body"><div class="empty-state"><p>选择站点、类型与极值类型后执行频率分析</p></div></div></div>
+        <div id="fq-result" style="display:none;">
+            <div id="fq-verdict"></div>
+            <div class="metrics-grid" id="fq-metrics"></div>
+            <div class="chart-wrapper"><canvas id="fq-chart"></canvas><div class="chart-title">频率曲线（横轴为超过概率，对数刻度）</div></div>
+            <div class="card">
+                <div class="card-header"><h3>重现期设计值</h3><span class="card-tools"><span class="tag tag-blue">P-III 理论值</span></span></div>
+                <div class="card-body" id="fq-designs"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>年极值序列（经验频率）</h3></div>
+                <div class="card-body" id="fq-emp"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+const unitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+let chartF = null;
+
+document.getElementById('fq-run').addEventListener('click', async function () {
+    const sid = document.getElementById('fq-station').value;
+    const tid = document.getElementById('fq-type').value;
+    const ext = document.getElementById('fq-extreme').value;
+    document.getElementById('fq-loading').style.display = 'block';
+    document.getElementById('fq-init').style.display = 'none';
+    document.getElementById('fq-result').style.display = 'none';
+    try {
+        const resp = await fetch(`/api/frequency/${sid}/${tid}?extreme=${ext}`);
+        const d = await resp.json();
+        if (!resp.ok) {
+            document.getElementById('fq-verdict').innerHTML = `<div class="verdict verdict-red">${d.error || '分析失败'}</div>`;
+            document.getElementById('fq-result').style.display = 'block';
+            return;
+        }
+        render(d);
+    } catch (e) {
+        document.getElementById('fq-verdict').innerHTML = `<div class="verdict verdict-red">请求异常：${e.message}</div>`;
+        document.getElementById('fq-result').style.display = 'block';
+    } finally {
+        document.getElementById('fq-loading').style.display = 'none';
+    }
+});
+
+function render(d) {
+    const unit = d.unit || unitMap[d.data_type] || '';
+    const extLabel = d.extreme === 'max' ? '年最大' : '年最小';
+
+    document.getElementById('fq-verdict').innerHTML = `
+        <div class="verdict">
+            <strong>${d.station_name}·${d.type_label}（${extLabel}序列）</strong>：样本 ${d.sample_size} 年，
+            均值 ${d.mean} ${unit}，变差系数 Cv=${d.cv}，偏态系数 Cs=${d.cs}。
+            频率曲线按皮尔逊III型（Wilson-Hilferty 近似）拟合。
+        </div>`;
+
+    document.getElementById('fq-metrics').innerHTML = `
+        <div class="metric-card"><div class="metric-value">${d.sample_size}</div><div class="metric-label">样本年数</div></div>
+        <div class="metric-card"><div class="metric-value">${d.mean}</div><div class="metric-label">均值 (${unit})</div></div>
+        <div class="metric-card"><div class="metric-value">${d.cv}</div><div class="metric-label">Cv 变差系数</div></div>
+        <div class="metric-card"><div class="metric-value">${d.cs}</div><div class="metric-label">Cs 偏态系数</div></div>`;
+
+    // 设计值表
+    document.getElementById('fq-designs').innerHTML = `
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>重现期（年）</th><th>频率 P（%）</th><th>设计值（${unit}）</th><th>含义</th></tr></thead>
+        <tbody>${d.designs.map(x => `
+            <tr><td class="num">${x.return_period}</td>
+            <td class="num">${(x.frequency * 100).toFixed(2)}</td>
+            <td class="num design-value">${x.design_value.toFixed(2)}</td>
+            <td>${d.extreme === 'max' ? x.return_period + ' 年一遇洪水' : x.return_period + ' 年一遇枯水'}</td></tr>`).join('')}
+        </tbody></table></div>`;
+
+    // 经验频率表
+    document.getElementById('fq-emp').innerHTML = `
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>年份</th><th>极值（${unit}）</th><th>经验频率 P（%）</th></tr></thead>
+        <tbody>${d.empirical.slice().reverse().map(e => `
+            <tr><td class="num">${e.year}</td>
+            <td class="num">${e.value.toFixed(2)}</td>
+            <td class="num">${(e.exceed_frequency * 100).toFixed(2)}</td></tr>`).join('')}
+        </tbody></table></div>`;
+
+    // 频率曲线（超过概率对数轴）
+    if (chartF) chartF.destroy();
+    chartF = new Chart(document.getElementById('fq-chart'), {
+        type: 'line',
+        data: {
+            datasets: [
+                {
+                    label: '经验点（Weibull）',
+                    data: d.empirical.map(e => ({ x: +(e.exceed_frequency * 100).toFixed(4), y: e.value })),
+                    borderColor: '#b03a2e', backgroundColor: '#b03a2e',
+                    pointRadius: 5, pointStyle: 'rectRot', showLine: false,
+                },
+                {
+                    label: 'P-III 理论曲线',
+                    data: d.theory.frequencies.map((f, i) => ({ x: +(f * 100).toFixed(4), y: d.theory.values[i] })),
+                    borderColor: '#2e6f95', backgroundColor: 'rgba(46,111,149,0.06)',
+                    borderWidth: 2, pointRadius: 0, tension: 0,
+                },
+                {
+                    label: '设计值',
+                    data: d.designs.map(x => ({ x: +(x.frequency * 100).toFixed(4), y: x.design_value })),
+                    borderColor: '#c05c2c', backgroundColor: '#c05c2c', pointRadius: 5, showLine: false,
+                },
+            ]
+        },
+        options: {
+            responsive: true,
+            interaction: { mode: 'nearest' },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+                tooltip: { callbacks: { label: c => c.dataset.label + '：' + parseFloat(c.parsed.y).toFixed(2) + ' ' + unit + '（P=' + c.parsed.x.toFixed(2) + '%）' } } },
+            scales: {
+                x: { type: 'logarithmic', title: { display: true, text: '超过概率 P（%）' },
+                     ticks: { callback: v => v + '%' } },
+                y: { beginAtZero: false, title: { display: true, text: unit } }
+            }
+        }
+    });
+
+    document.getElementById('fq-result').style.display = 'block';
+}
+})();
+</script>
+{% endblock %}

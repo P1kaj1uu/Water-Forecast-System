@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}预警管理 - 水利预测系统{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1>预警规则</h1>
+    <div class="subtitle">阈值规则配置 · 上下限越限监控</div>
+    <a href="{{ url_for('alert_add') }}" class="btn btn-primary-light">+ 新增规则</a>
+</div>
+
+<!-- 规则态势概览 -->
+<div class="dash-stats" id="rule-overview">
+    {% set enabled_n = rules | selectattr('enabled') | list | length %}
+    <div class="dash-card blue"><div class="num">{{ rules|length }}</div><div class="lbl">规则总数</div></div>
+    <div class="dash-card ok"><div class="num">{{ enabled_n }}</div><div class="lbl">启用中</div></div>
+    <div class="dash-card warn"><div class="num">{{ rules|length - enabled_n }}</div><div class="lbl">已停用</div></div>
+    <div class="dash-card"><div class="num">{% set critical_n = rules | selectattr('severity', 'equalto', 'critical') | list | length %}{{ critical_n }}</div><div class="lbl">严重级规则</div></div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>预警规则列表</h3><span style="font-size:0.85rem;color:var(--text-muted);">共 {{ rules|length }} 条规则</span></div>
+    {% if rules %}
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead><tr><th>规则名称</th><th>站点</th><th>类型</th><th>规则类型</th><th>阈值</th><th>严重级别</th><th>状态</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+                {% for r in rules %}
+                <tr>
+                    <td><strong>{{ r.rule_name }}</strong></td>
+                    <td>{% for s in stations %}{% if s.id == r.station_id %}{{ s.name }}{% endif %}{% endfor %}</td>
+                    <td>{% for t in data_types %}{% if t.id == r.data_type %}{{ t.label }}{% endif %}{% endfor %}</td>
+                    <td><span class="tag {% if r.rule_type == 'upper' %}tag-orange{% else %}tag-blue{% endif %}">{% if r.rule_type == 'upper' %}上限{% else %}下限{% endif %}</span></td>
+                    <td><strong>{{ r.threshold }}</strong></td>
+                    <td>{% if r.severity == 'critical' %}<span class="tag tag-red">严重</span>{% elif r.severity == 'warning' %}<span class="tag tag-orange">警告</span>{% else %}<span class="tag tag-green">提示</span>{% endif %}</td>
+                    <td>{% if r.enabled %}<span class="tag tag-green"><span class="badge-dot dot-green"></span>启用</span>{% else %}<span class="tag tag-gray">停用</span>{% endif %}</td>
+                    <td class="col-actions">
+                        <a href="{{ url_for('alert_edit', rule_id=r.id) }}" class="btn btn-sm btn-outline">编辑</a>
+                        <form action="{{ url_for('alert_delete', rule_id=r.id) }}" method="POST" style="display:inline;" onsubmit="return confirm('确认删除此规则？');">
+                            <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state"><p>暂无预警规则</p><a href="{{ url_for('alert_add') }}" class="btn btn-primary">新增规则</a></div>
+    {% endif %}
+</div>
+{% endblock %}

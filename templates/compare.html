@@ -1,0 +1,301 @@
+{% extends "base.html" %}
+{% block title %}数据对比 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="page-header"><h1>数据对比分析</h1><div class="subtitle">多站点叠加对比、多年同期分析、多类型关联</div></div>
+
+<div class="tab-bar" id="tab-bar">
+    <button class="tab-btn active" data-tab="tab-station">多站点对比</button>
+    <button class="tab-btn" data-tab="tab-annual">多年同期对比</button>
+    <button class="tab-btn" data-tab="tab-radar">综合指标雷达</button>
+</div>
+
+<!-- 面板1: 多站点对比 -->
+<div class="tab-panel" id="tab-station">
+    <div class="card">
+        <div class="card-header"><h3>对比设置</h3></div>
+        <div class="card-body">
+            <form id="cf-form" class="filter-bar">
+                <select id="cf-type" class="form-control">{% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}</select>
+                <input type="date" id="cf-start" class="form-control" value="2026-01-01">
+                <input type="date" id="cf-end" class="form-control" value="2026-12-31">
+                <div style="display:flex;gap:1rem;flex-wrap:wrap;align-items:center;">
+                    <label style="font-size:0.82rem;"><input type="checkbox" class="cf-station" value="station_a" checked> 上游干流</label>
+                    <label style="font-size:0.82rem;"><input type="checkbox" class="cf-station" value="station_b"> 支流汇入</label>
+                    <label style="font-size:0.82rem;"><input type="checkbox" class="cf-station" value="station_c"> 下游控制</label>
+                </div>
+                <button type="submit" class="btn btn-primary">生成对比</button>
+            </form>
+        </div>
+    </div>
+    <div id="cf-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.75rem;">加载中...</p></div>
+    <div id="cf-results" style="display:none;">
+        <div class="chart-grid-2">
+            <div class="chart-wrapper"><canvas id="cf-stacked"></canvas><div class="chart-title">多站点堆叠面积对比</div></div>
+            <div class="chart-wrapper"><canvas id="cf-line"></canvas><div class="chart-title">多站点折线叠加</div></div>
+        </div>
+    </div>
+</div>
+
+<!-- 面板2: 多年同期 -->
+<div class="tab-panel" id="tab-annual" style="display:none;">
+    <div class="card">
+        <div class="card-header"><h3>设置</h3></div>
+        <div class="card-body">
+            <form id="af2-form" class="filter-bar">
+                <select id="af2-station" class="form-control">{% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
+                <select id="af2-type" class="form-control">{% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}</select>
+                <input type="text" id="af2-years" class="form-control" value="2024,2025,2026" placeholder="年份逗号分隔" style="min-width:120px;">
+                <button type="submit" class="btn btn-primary">生成</button>
+            </form>
+        </div>
+    </div>
+    <div id="af2-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.75rem;">加载中...</p></div>
+    <div id="af2-results" style="display:none;">
+        <div class="chart-wrapper"><canvas id="af2-chart"></canvas><div class="chart-title">多年月度均值对比</div></div>
+    </div>
+</div>
+
+<!-- 面板3: 雷达图 -->
+<div class="tab-panel" id="tab-radar" style="display:none;">
+    <div class="card">
+        <div class="card-header"><h3>设置</h3></div>
+        <div class="card-body">
+            <form id="rf-form" class="filter-bar">
+                <select id="rf-type" class="form-control">{% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}</select>
+                <select id="rf-year" class="form-control"><option value="2022">2022年</option><option value="2023">2023年</option><option value="2024">2024年</option><option value="2025">2025年</option><option value="2026" selected>2026年</option></select>
+                <button type="submit" class="btn btn-primary">生成雷达</button>
+            </form>
+        </div>
+    </div>
+    <div id="rf-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.75rem;">加载中...</p></div>
+    <div id="rf-results" style="display:none;">
+        <div class="chart-wrapper"><canvas id="rf-chart"></canvas><div class="chart-title">多站点综合指标雷达图</div></div>
+    </div>
+</div>
+
+<script>
+(function(){
+const uMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+const sLabels = {'station_a':'上游干流','station_b':'支流汇入','station_c':'下游控制'};
+const colors = ['#2980b9','#e67e22','#27ae60','#8e44ad','#e74c3c'];
+let ch = {};
+
+// Tab 切换
+document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', function() {
+        document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+        this.classList.add('active');
+        document.querySelectorAll('.tab-panel').forEach(p => p.style.display = 'none');
+        document.getElementById(this.dataset.tab).style.display = 'block';
+    });
+});
+
+// ===== 面板1: 多站点对比 =====
+document.getElementById('cf-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const stations = Array.from(document.querySelectorAll('.cf-station:checked')).map(cb => cb.value);
+    if (stations.length === 0) { alert('请选择站点'); return; }
+    const type = document.getElementById('cf-type').value;
+    const start = document.getElementById('cf-start').value;
+    const end = document.getElementById('cf-end').value;
+
+    document.getElementById('cf-loading').style.display = 'block';
+    document.getElementById('cf-results').style.display = 'none';
+
+    try {
+        const r = await fetch('/api/compare', {
+            method: 'POST',
+            headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({station_ids: stations, data_type: type, start: start, end: end}),
+        });
+        const data = await r.json();
+        renderStackedLine(data, type);
+    } catch(err) {
+        alert('加载失败: ' + err.message);
+    } finally {
+        document.getElementById('cf-loading').style.display = 'none';
+    }
+});
+
+function renderStackedLine(data, type) {
+    Object.values(ch).forEach(c => { if (c) c.destroy(); });
+    ch = {};
+    const unit = uMap[type] || '';
+
+    // 统一日期轴：取所有站点日期的并集并按时间排序，缺失日期补 null
+    const allDates = [...new Set(
+        Object.values(data).flatMap(pts => (pts || []).map(p => p.record_date))
+    )].sort();
+    if (!allDates.length) {
+        document.getElementById('cf-results').innerHTML =
+            '<div class="card"><div class="card-body"><div class="empty-state"><p>所选条件下无数据，请调整站点或日期范围</p></div></div></div>';
+        document.getElementById('cf-results').style.display = 'block';
+        return;
+    }
+    const byDate = {};
+    Object.entries(data).forEach(([sid, pts]) => {
+        byDate[sid] = {};
+        (pts || []).forEach(p => { byDate[sid][p.record_date] = p.value; });
+    });
+
+    const makeDs = (fillMode) => Object.entries(data).map(([sid], i) => ({
+        label: sLabels[sid] || sid,
+        data: allDates.map(d => byDate[sid][d] !== undefined ? byDate[sid][d] : null),
+        borderColor: colors[i % colors.length],
+        backgroundColor: colors[i % colors.length] + '30',
+        pointRadius: 0,
+        borderWidth: 2,
+        fill: fillMode,
+        tension: 0.3,
+        spanGaps: false,
+    }));
+
+    ch.stacked = new Chart(document.getElementById('cf-stacked'), {
+        type: 'line', data: { labels: allDates, datasets: makeDs(true) },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: {size:11} } } },
+            scales: { x: { type: 'category', ticks: { maxTicksLimit: 16, maxRotation: 0 } },
+                     y: { stacked: true, title: { display: true, text: unit } } }
+        }
+    });
+
+    ch.line = new Chart(document.getElementById('cf-line'), {
+        type: 'line', data: { labels: allDates, datasets: makeDs(false) },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: {size:11} } } },
+            scales: { x: { type: 'category', ticks: { maxTicksLimit: 16, maxRotation: 0 } },
+                     y: { title: { display: true, text: unit } } }
+        }
+    });
+
+    document.getElementById('cf-results').innerHTML =
+        '<div class="chart-grid-2">' +
+        '<div class="chart-wrapper"><canvas id="cf-stacked"></canvas><div class="chart-title">多站点堆叠面积对比（按日期对齐）</div></div>' +
+        '<div class="chart-wrapper"><canvas id="cf-line"></canvas><div class="chart-title">多站点折线叠加（按日期对齐）</div></div>' +
+        '</div>';
+    document.getElementById('cf-results').style.display = 'block';
+}
+
+// ===== 面板2: 多年同期 =====
+document.getElementById('af2-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const station = document.getElementById('af2-station').value;
+    const type = document.getElementById('af2-type').value;
+    const years = document.getElementById('af2-years').value;
+
+    document.getElementById('af2-loading').style.display = 'block';
+    document.getElementById('af2-results').style.display = 'none';
+
+    try {
+        const r = await fetch(`/api/annual-compare/${station}/${type}?years=${encodeURIComponent(years)}`);
+        const data = await r.json();
+        const unit = uMap[type] || '';
+
+        if (ch.annual) ch.annual.destroy();
+        const months = ['1月','2月','3月','4月','5月','6月','7月','8月','9月','10月','11月','12月'];
+
+        ch.annual = new Chart(document.getElementById('af2-chart'), {
+            type: 'line',
+            data: {
+                labels: months,
+                datasets: data.map((d, i) => ({
+                    label: d.year + '年',
+                    data: months.map((_, mi) => {
+                        const m = d.months.find(p => parseInt(p.month) === mi + 1);
+                        return m ? m.avg_val : null;
+                    }),
+                    borderColor: colors[i % colors.length],
+                    backgroundColor: colors[i % colors.length] + '18',
+                    pointRadius: 3,
+                    borderWidth: 2.5,
+                    fill: false,
+                    tension: 0.3,
+                    spanGaps: true,
+                }))
+            },
+            options: {
+                responsive: true,
+                plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: {size:11} } } },
+                scales: { y: { title: { display: true, text: unit } } }
+            }
+        });
+
+        document.getElementById('af2-results').style.display = 'block';
+    } catch(err) {
+        alert('加载失败: ' + err.message);
+    } finally {
+        document.getElementById('af2-loading').style.display = 'none';
+    }
+});
+
+// ===== 面板3: 雷达 =====
+document.getElementById('rf-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const year = document.getElementById('rf-year').value;
+    const type = document.getElementById('rf-type').value;
+
+    document.getElementById('rf-loading').style.display = 'block';
+    document.getElementById('rf-results').style.display = 'none';
+
+    try {
+        const stations = ['station_a', 'station_b', 'station_c'];
+        const results = await Promise.all(stations.map(sid =>
+            fetch(`/api/station-summary/${sid}?year=${year}`).then(r => r.json())
+        ));
+
+        const metrics = ['avg_val', 'max_val', 'min_val', 'range_val'];
+        const metricLabels = ['年均值', '年峰值', '年谷值', '年变幅'];
+
+        if (ch.radar) ch.radar.destroy();
+
+        const datasets = results.map((data, i) => {
+            const items = data.filter(d => d.data_type === type);
+            if (!items.length) return null;
+            const vals = metrics.map(m => items[0][m] !== null ? items[0][m] : 0);
+            return {
+                label: sLabels[stations[i]],
+                data: vals,
+                backgroundColor: colors[i] + '20',
+                borderColor: colors[i],
+                borderWidth: 2,
+                pointBackgroundColor: colors[i],
+                pointRadius: 4,
+            };
+        }).filter(Boolean);
+
+        if (!datasets.length) {
+            document.getElementById('rf-results').innerHTML =
+                '<div class="card"><div class="card-body"><div class="empty-state"><p>所选类型与年份下无数据</p></div></div></div>';
+            document.getElementById('rf-results').style.display = 'block';
+            return;
+        }
+
+        ch.radar = new Chart(document.getElementById('rf-chart'), {
+            type: 'radar',
+            data: { labels: metricLabels, datasets },
+            options: {
+                responsive: true,
+                plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, padding: 10, font: {size:11} } } },
+                scales: { r: { beginAtZero: false, ticks: { font: {size:10} } } }
+            }
+        });
+
+        document.getElementById('rf-results').innerHTML =
+            '<div class="chart-wrapper"><canvas id="rf-chart"></canvas><div class="chart-title">多站点综合指标雷达图（' +
+            (uMap[type] ? '单位 ' + uMap[type] : '') + '）</div></div>';
+        document.getElementById('rf-results').style.display = 'block';
+    } catch(err) {
+        alert('加载失败: ' + err.message);
+    } finally {
+        document.getElementById('rf-loading').style.display = 'none';
+    }
+});
+
+// 默认加载面板1
+setTimeout(() => document.getElementById('cf-form').requestSubmit(), 400);
+})();
+</script>
+{% endblock %}

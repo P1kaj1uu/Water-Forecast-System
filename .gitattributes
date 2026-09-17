@@ -1,0 +1,20 @@
+# Normalize text files across platforms.
+* text=auto
+*.py text eol=lf linguist-language=Python
+*.js text eol=lf linguist-language=JavaScript
+*.css text eol=lf linguist-language=CSS
+templates/*.html text eol=lf linguist-language=HTML
+*.md text eol=lf
+*.toml text eol=lf
+*.csv text eol=lf linguist-detectable=false
+
+# Generated documentation should not affect language statistics or noisy diffs.
+deliverables/**/*.pdf binary linguist-generated=true
+deliverables/**/*.docx binary linguist-generated=true
+deliverables/**/界面截图/*.png binary linguist-generated=true
+
+# Other binary assets.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary

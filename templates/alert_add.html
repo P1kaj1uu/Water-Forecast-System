@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{% if rule %}编辑{% else %}新增{% endif %}预警规则 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="breadcrumb"><a href="{{ url_for('alerts_page') }}">预警管理</a> / {% if rule %}编辑规则{% else %}新增规则{% endif %}</div>
+<div class="page-header"><h1>{% if rule %}编辑预警规则{% else %}新增预警规则{% endif %}</h1></div>
+
+<div class="card form-card">
+    <div class="card-header"><h3>规则配置</h3></div>
+    <div class="card-body">
+        <form method="POST">
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="station_id">监测站点</label>
+                    <select name="station_id" id="station_id" class="form-control" required>
+                        {% for s in stations %}
+                        <option value="{{ s.id }}" {% if rule and rule.station_id == s.id %}selected{% endif %}>{{ s.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="data_type">数据类型</label>
+                    <select name="data_type" id="data_type" class="form-control" required>
+                        {% for t in data_types %}
+                        <option value="{{ t.id }}" {% if rule and rule.data_type == t.id %}selected{% endif %}>{{ t.label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="rule_name">规则名称</label>
+                <input type="text" name="rule_name" id="rule_name" class="form-control" value="{{ rule.rule_name if rule else '' }}" placeholder="如：上游干流径流量上限预警" required>
+            </div>
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="rule_type">规则类型</label>
+                    <select name="rule_type" id="rule_type" class="form-control" required>
+                        <option value="upper" {% if rule and rule.rule_type == 'upper' %}selected{% endif %}>上限预警（超过阈值触发）</option>
+                        <option value="lower" {% if rule and rule.rule_type == 'lower' %}selected{% endif %}>下限预警（低于阈值触发）</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="threshold">预警阈值</label>
+                    <input type="number" name="threshold" id="threshold" class="form-control" step="0.01" value="{{ rule.threshold if rule else '' }}" placeholder="请输入数值" required>
+                </div>
+            </div>
+            <div class="form-row-2">
+                <div class="form-group">
+                    <label for="severity">严重级别</label>
+                    <select name="severity" id="severity" class="form-control" required>
+                        <option value="info" {% if rule and rule.severity == 'info' %}selected{% endif %}>信息 (Info)</option>
+                        <option value="warning" {% if rule and rule.severity == 'warning' or not rule %}selected{% endif %}>警告 (Warning)</option>
+                        <option value="critical" {% if rule and rule.severity == 'critical' %}selected{% endif %}>严重 (Critical)</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="enabled">启用状态</label>
+                    <select name="enabled" id="enabled" class="form-control">
+                        <option value="1" {% if not rule or rule.enabled %}selected{% endif %}>启用</option>
+                        <option value="0" {% if rule and not rule.enabled %}selected{% endif %}>停用</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label for="remark">备注说明</label>
+                <input type="text" name="remark" id="remark" class="form-control" value="{{ rule.remark if rule else '' }}" placeholder="规则用途说明" maxlength="200">
+            </div>
+            <div style="display:flex;gap:0.75rem;">
+                <button type="submit" class="btn btn-primary">{% if rule %}保存修改{% else %}创建规则{% endif %}</button>
+                <a href="{{ url_for('alerts_page') }}" class="btn btn-outline">取消返回</a>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

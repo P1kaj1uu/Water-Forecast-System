@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}数据管理 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>数据管理</h1>
+    <div class="subtitle">水文监测数据查询与维护</div>
+    <div style="display:flex;gap:0.5rem;flex-wrap:wrap;">
+        <a href="{{ url_for('data_add') }}" class="btn btn-primary-light">+ 录入数据</a>
+        <a href="{{ url_for('data_export', station=filters.station, type=filters.type) }}" class="btn btn-outline">导出CSV</a>
+        <button class="btn btn-outline" type="button" onclick="toggleImport()">导入实测数据</button>
+    </div>
+</div>
+
+<div class="card" id="import-panel" style="display:none;">
+    <div class="card-header"><h3>实测数据批量导入</h3></div>
+    <div class="card-body">
+        <form action="{{ url_for('data_import') }}" method="POST" enctype="multipart/form-data">
+            <div class="form-grid">
+                <div class="form-group">
+                    <label>数据文件 <span class="required">*</span></label>
+                    <input type="file" name="file" accept=".csv,.xlsx,.xls" class="form-control" required>
+                </div>
+                <div class="form-group">
+                    <label>数据来源名称 <span class="required">*</span></label>
+                    <input name="source_name" class="form-control" required placeholder="例如：测站自动监测日报">
+                </div>
+                <div class="form-group">
+                    <label>提供单位</label>
+                    <input name="source_org" class="form-control" placeholder="填写水文站或管理单位">
+                </div>
+                <div class="form-group">
+                    <label>导入人员</label>
+                    <input name="collected_by" class="form-control" placeholder="填写经办人">
+                </div>
+            </div>
+            <p class="form-help">表头必须包含 station_id、data_type、record_date、value，可选 remark。系统不会生成或补写观测数据。</p>
+            <button class="btn btn-primary" type="submit">校验并导入</button>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h3>查询条件</h3></div>
+    <div class="card-body">
+        <form method="GET" class="filter-bar">
+            <select name="station" class="form-control">
+                <option value="">全部站点</option>
+                {% for s in stations %}
+                <option value="{{ s.id }}" {% if filters.station == s.id %}selected{% endif %}>{{ s.name }}</option>
+                {% endfor %}
+            </select>
+            <select name="type" class="form-control">
+                <option value="">全部类型</option>
+                {% for t in data_types %}
+                <option value="{{ t.id }}" {% if filters.type == t.id %}selected{% endif %}>{{ t.label }}</option>
+                {% endfor %}
+            </select>
+            <input type="date" name="start" class="form-control" value="{{ filters.start }}" placeholder="开始日期">
+            <input type="date" name="end" class="form-control" value="{{ filters.end }}" placeholder="结束日期">
+            <button type="submit" class="btn btn-primary">查询</button>
+            <a href="{{ url_for('data_page') }}" class="btn btn-outline">重置</a>
+        </form>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
+        <h3>数据列表</h3>
+        <span style="font-size:0.85rem;color:var(--text-muted);">共 {{ rows|length }} 条记录</span>
+    </div>
+    {% if rows %}
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead><tr><th>日期</th><th>站点</th><th>数据类型</th><th>数值</th><th>数据来源</th><th>备注</th><th>录入时间</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+                {% for r in rows %}
+                <tr>
+                    <td>{{ r.record_date }}</td>
+                    <td>{% for s in stations %}{% if s.id == r.station_id %}{{ s.name }}{% endif %}{% endfor %}</td>
+                    <td>{% for t in data_types %}{% if t.id == r.data_type %}<span class="tag tag-blue">{{ t.label }}</span>{% endif %}{% endfor %}</td>
+                    <td><strong>{{ "%.2f"|format(r.value) }}</strong></td>
+                    <td>{{ r.source_name or '历史数据（待补来源）' }}</td>
+                    <td style="color:var(--text-muted);max-width:160px;text-overflow:ellipsis;overflow:hidden;">{{ r.remark or '-' }}</td>
+                    <td style="font-size:0.82rem;color:var(--text-muted);">{{ r.created_at }}</td>
+                    <td class="col-actions">
+                        <form action="{{ url_for('data_delete', data_id=r.id) }}" method="POST" style="display:inline;" onsubmit="return confirm('确认删除此条记录？');">
+                            <button type="submit" class="btn btn-sm btn-danger">删除</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state"><p>暂无匹配的数据记录</p><a href="{{ url_for('data_add') }}" class="btn btn-primary">录入数据</a></div>
+    {% endif %}
+</div>
+<script>
+(function(){
+function toggleImport() {
+    const panel = document.getElementById('import-panel');
+    panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+}
+
+window.toggleImport = toggleImport;
+})();
+</script>
+{% endblock %}

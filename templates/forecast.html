@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+{% block title %}预测分析 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="page-header"><h1>水文预测与风险研判</h1><div class="subtitle">基于实测序列回测择优，保留训练误差和预测越限记录</div></div>
+
+<div id="fw-warning" class="flash flash-error" style="display:none;"></div>
+
+<div class="fc-layout">
+    <div class="fc-sidebar">
+        <h3>参数配置</h3>
+        <form id="fw-form">
+            <div class="form-group">
+                <label for="fw-station">监测站点</label>
+                <select id="fw-station" class="form-control">{% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
+            </div>
+            <div class="form-group">
+                <label for="fw-type">数据类型</label>
+                <select id="fw-type" class="form-control"><option value="">请选择</option>{% for t in data_types %}<option value="{{ t.id }}">{{ t.label }} ({{ t.unit }})</option>{% endfor %}</select>
+            </div>
+            <div class="form-group">
+                <label for="fw-model">预测模型</label>
+                <select id="fw-model" class="form-control">{% for m in models %}<option value="{{ m.id }}" {% if m.id == 'auto' %}selected{% endif %}>{{ m.label }}</option>{% endfor %}</select>
+                <div class="model-info" id="fw-model-desc">自动选择最优模型</div>
+            </div>
+            <div class="form-group">
+                <label for="fw-periods">预测步长（天）</label>
+                <input type="number" id="fw-periods" value="90" min="1" max="365" class="form-control">
+            </div>
+            <div class="form-group">
+                <label for="fw-validation">验证集长度（天）</label>
+                <input type="number" id="fw-validation" value="30" min="7" max="120" class="form-control">
+                <div class="model-info">末段观测只用于回测，不参与候选模型拟合</div>
+            </div>
+            <button type="submit" class="btn btn-primary-light btn-lg">执行预测</button>
+            <hr style="margin:1rem 0;border:none;border-top:1px solid var(--border-light);">
+            <button type="button" id="btn-compare" class="btn btn-outline btn-lg" style="width:100%;">多模型对比预测</button>
+        </form>
+    </div>
+
+    <div>
+        <div id="fw-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.75rem;">正在计算预测...</p></div>
+
+        <div id="fw-result" style="display:none;">
+            <div class="metrics-grid" id="fw-metrics"></div>
+            <div class="card" id="fw-evaluation"></div>
+            <div id="fw-alerts"></div>
+            <div class="chart-wrapper"><canvas id="fw-chart"></canvas><div class="chart-title">预测结果曲线（含95%置信区间）</div></div>
+        </div>
+
+        <div id="fw-compare-result" style="display:none;">
+            <div class="chart-wrapper"><canvas id="fw-compare-chart"></canvas><div class="chart-title">多模型预测结果对比</div></div>
+        </div>
+
+        <div id="fw-init" class="card"><div class="card-body"><div class="empty-state"><p>请选择站点和数据类型，执行预测或进行多模型对比</p></div></div></div>
+    </div>
+</div>
+
+<script>
+(function(){
+const mDesc = { {% for m in models %}"{{ m.id }}": "{{ m.desc }}",{% endfor %} };
+const uMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+const colors = ['#2980b9','#27ae60','#e67e22','#8e44ad'];
+let chart1 = null, chart2 = null;
+
+document.getElementById('fw-model').addEventListener('change', function() {
+    document.getElementById('fw-model-desc').textContent = mDesc[this.value] || '';
+});
+
+function getParams() {
+    return {
+        stationId: document.getElementById('fw-station').value,
+        dataType: document.getElementById('fw-type').value,
+        model: document.getElementById('fw-model').value,
+        periods: Math.min(Math.max(parseInt(document.getElementById('fw-periods').value) || 90, 1), 365),
+        validationDays: Math.min(Math.max(parseInt(document.getElementById('fw-validation').value) || 30, 7), 120),
+    };
+}
+
+async function doFetch(url, body) {
+    const resp = await fetch(url, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+    });
+    return resp;
+}
+
+// 单模型预测
+document.getElementById('fw-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const p = getParams();
+    if (!p.dataType) { alert('请选择数据类型'); return; }
+
+    document.getElementById('fw-loading').style.display = 'block';
+    document.getElementById('fw-result').style.display = 'none';
+    document.getElementById('fw-compare-result').style.display = 'none';
+    document.getElementById('fw-init').style.display = 'none';
+    document.getElementById('fw-warning').style.display = 'none';
+
+    try {
+        const resp = await doFetch('/api/forecast', {
+            station_id: p.stationId, data_type: p.dataType,
+            model: p.model, periods: p.periods,
+            validation_days: p.validationDays,
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+            document.getElementById('fw-warning').textContent = data.error || '预测失败';
+            document.getElementById('fw-warning').style.display = 'block';
+            document.getElementById('fw-init').style.display = 'block';
+            return;
+        }
+        renderSingle(data);
+    } catch(err) {
+        alert('请求异常: ' + err.message);
+        document.getElementById('fw-init').style.display = 'block';
+    } finally {
+        document.getElementById('fw-loading').style.display = 'none';
+    }
+});
+
+function renderSingle(d) {
+    if (chart1) chart1.destroy();
+    const unit = uMap[document.getElementById('fw-type').value] || '';
+    const avg = d.values.reduce((a,b)=>a+b,0)/d.values.length;
+    const sum = d.summary || {};
+    const risk = d.risk || { level: '—', class: 'low', desc: '', alert_count: 0, best_nse: null, quality_score: d.quality.quality_score };
+
+    // 态势研判横幅 + 同比研判（插入结果区顶部，仅一次）
+    const extras = document.getElementById('fw-extras');
+    if (!extras) {
+        const wrap = document.createElement('div');
+        wrap.id = 'fw-extras';
+        document.getElementById('fw-result').insertBefore(wrap, document.getElementById('fw-result').firstChild);
+    }
+    let html = `
+        <div class="risk-banner risk-${risk.class}">
+            <span class="status-lamp"></span>
+            <div>
+                <div class="risk-label">${risk.level}</div>
+                <div class="risk-desc">${risk.desc}</div>
+            </div>
+            <div class="risk-meta">越限 ${risk.alert_count} 天<br>最佳 NSE ${risk.best_nse === null ? '—' : risk.best_nse}<br>数据质量 ${risk.quality_score}</div>
+        </div>`;
+    if (d.last_year_values && d.last_year_values.length && d.values.length) {
+        const lyAvg = d.last_year_values.reduce((a,b)=>a+b,0) / d.last_year_values.length;
+        const pct = lyAvg !== 0 ? (avg - lyAvg) / lyAvg * 100 : 0;
+        const up = pct >= 0;
+        html += `
+        <div class="card">
+            <div class="card-header"><h3>同比研判（与去年同期对比）</h3></div>
+            <div class="card-body">
+                <div class="compare-strip">
+                    <span>预测均值 <strong>${avg.toFixed(2)}</strong> ${unit}</span>
+                    <div class="bar-track"><span class="bar ${up ? 'bar-up' : 'bar-down'}" style="width:${Math.min(Math.abs(pct), 100)}%;"></span></div>
+                    <span>去年同期 <strong>${lyAvg.toFixed(2)}</strong> ${unit}</span>
+                    <span class="tag ${up ? 'tag-red' : 'tag-blue'}">${up ? '偏多 ' : '偏少 '}${Math.abs(pct).toFixed(1)}%</span>
+                </div>
+                <div style="font-size:0.76rem;color:var(--ink-3);margin-top:0.3rem;">对比区间 ${d.last_year_dates[0]} ~ ${d.last_year_dates[d.last_year_dates.length-1]} 实测同期均值</div>
+            </div>
+        </div>`;
+    }
+    document.getElementById('fw-extras').innerHTML = html;
+
+    document.getElementById('fw-metrics').innerHTML = `
+        <div class="metric-card"><div class="metric-value">${avg.toFixed(2)}</div><div class="metric-label">预测均值 (${unit})</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--red);">${sum.peak !== undefined ? sum.peak : Math.max(...d.values).toFixed(2)}</div><div class="metric-label">预测峰值</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--blue);">${sum.trough !== undefined ? sum.trough : Math.min(...d.values).toFixed(2)}</div><div class="metric-label">预测谷值</div></div>
+        <div class="metric-card"><div class="metric-value" style="font-size:1.05rem;">${sum.volatility !== undefined ? sum.volatility : '—'}</div><div class="metric-label">波动率 σ</div></div>
+        <div class="metric-card"><div class="metric-value" style="font-size:1rem;">${sum.alert_days !== undefined ? sum.alert_days : 0}</div><div class="metric-label">越限天数</div></div>
+        <div class="metric-card"><div class="metric-value" style="font-size:1rem;"><span class="tag tag-green">${d.model}</span></div><div class="metric-label">选用模型</div></div>`;
+
+    const validMetrics = d.metrics.filter(m => m.status === 'success');
+    document.getElementById('fw-evaluation').innerHTML = `
+        <div class="card-header"><h3>留出集回测结果</h3><span>训练档案 #${d.training_record_id}</span></div>
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>模型</th><th>MAE</th><th>RMSE</th><th>MAPE</th><th>NSE</th></tr></thead>
+        <tbody>${validMetrics.map(m => `<tr class="${m.model_id === d.selected_model ? 'row-selected' : ''}">
+        <td>${m.model_name}${m.model_id === d.selected_model ? '（回测最优）' : ''}</td>
+        <td>${m.mae.toFixed(3)}</td><td>${m.rmse.toFixed(3)}</td>
+        <td>${m.mape === null ? '-' : m.mape.toFixed(2) + '%'}</td>
+        <td>${m.nse === null ? '-' : m.nse.toFixed(3)}</td></tr>`).join('')}</tbody>
+        </table></div>`;
+    document.getElementById('fw-alerts').innerHTML = d.forecast_alerts.length ? `
+        <div class="flash flash-error">预测期内触发 ${d.forecast_alerts.length} 条越限规则：
+        ${d.forecast_alerts.map(a => a.message).join('；')}</div>` :
+        '<div class="flash flash-success">预测期内未触发已启用的阈值规则</div>';
+
+    const hl = d.history_dates.slice(-730);
+    const hv = d.history_values.slice(-730);
+    const ds = [
+        { label: '历史观测值', data: hl.map((x,i)=>({x,y:hv[i]})), borderColor: '#5d6d7e', backgroundColor: 'rgba(93,109,126,0.06)', pointRadius: 0, borderWidth: 1.5, fill: false },
+        { label: '预测值', data: d.dates.map((x,i)=>({x,y:d.values[i]})), borderColor: '#2980b9', backgroundColor: 'rgba(41,128,185,0.12)', pointRadius: 0, borderWidth: 2.5, fill: false },
+        { label: '置信区间上界', data: d.dates.map((x,i)=>({x,y:d.upper_bound[i]})), borderColor: 'rgba(41,128,185,0.25)', backgroundColor: 'rgba(41,128,185,0.06)', pointRadius: 0, borderWidth: 1, borderDash: [5,5], fill: false },
+        { label: '置信区间下界', data: d.dates.map((x,i)=>({x,y:d.lower_bound[i]})), borderColor: 'rgba(41,128,185,0.25)', backgroundColor: 'rgba(41,128,185,0.06)', pointRadius: 0, borderWidth: 1, borderDash: [5,5], fill: '-2', hidden: true },
+    ];
+    if (d.last_year_values && d.last_year_values.length) {
+        ds.splice(1, 0, { label: '去年同期', data: d.last_year_dates.map((x,i)=>({x,y:d.last_year_values[i]})), borderColor: 'rgba(176,58,46,0.5)', backgroundColor: 'transparent', pointRadius: 0, borderWidth: 1.3, borderDash: [4,3], fill: false });
+    }
+
+    chart1 = new Chart(document.getElementById('fw-chart'), {
+        type: 'line',
+        data: { datasets: ds },
+        options: {
+            responsive: true, interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: {size:11} } },
+                tooltip: { callbacks: { label: function(ctx) { return ctx.dataset.label + ': ' + parseFloat(ctx.parsed.y).toFixed(2) + ' ' + unit; } } } },
+            scales: { x: { type: 'time', time: { unit: 'month', displayFormats: { month: 'yyyy-MM' } }, ticks: { maxTicksLimit: 16 } }, y: { title: { display: true, text: unit } } }
+        }
+    });
+
+    document.getElementById('fw-result').style.display = 'block';
+}
+
+// 多模型对比
+document.getElementById('btn-compare').addEventListener('click', async function() {
+    const p = getParams();
+    if (!p.dataType) { alert('请选择数据类型'); return; }
+
+    document.getElementById('fw-loading').style.display = 'block';
+    document.getElementById('fw-result').style.display = 'none';
+    document.getElementById('fw-compare-result').style.display = 'none';
+    document.getElementById('fw-init').style.display = 'none';
+    document.getElementById('fw-warning').style.display = 'none';
+
+    try {
+        const resp = await doFetch('/api/multi-forecast', {
+            station_id: p.stationId, data_type: p.dataType, periods: p.periods,
+        });
+        const data = await resp.json();
+        if (!resp.ok) {
+            document.getElementById('fw-warning').textContent = data.error || '预测失败';
+            document.getElementById('fw-warning').style.display = 'block';
+            document.getElementById('fw-init').style.display = 'block';
+            return;
+        }
+        renderMulti(data);
+    } catch(err) {
+        alert('请求异常: ' + err.message);
+        document.getElementById('fw-init').style.display = 'block';
+    } finally {
+        document.getElementById('fw-loading').style.display = 'none';
+    }
+});
+
+function renderMulti(d) {
+    if (chart2) chart2.destroy();
+    const unit = uMap[document.getElementById('fw-type').value] || '';
+    const modelLabels = {'sarima':'SARIMA','holt_winters':'Holt-Winters','naive':'Naive'};
+    const modelColors = {'sarima':'#e74c3c','holt_winters':'#2980b9','naive':'#27ae60'};
+
+    const datasets = [];
+    let mi = 0;
+    for (const [mname, result] of Object.entries(d.results)) {
+        if (!result) continue;
+        datasets.push({
+            label: modelLabels[mname] || mname,
+            data: d.dates.map((x,i) => ({x, y: result.values[i]})),
+            borderColor: Object.values(modelColors)[mi] || colors[mi],
+            backgroundColor: 'transparent',
+            pointRadius: 0,
+            borderWidth: 2.5,
+            borderDash: mi > 0 ? [] : [],
+            fill: false,
+        });
+        mi++;
+    }
+
+    // 添加历史数据
+    const hl = d.history_dates.slice(-730);
+    const hv = d.history_values.slice(-730);
+    datasets.unshift({
+        label: '历史观测值',
+        data: hl.map((x,i) => ({x, y: hv[i]})),
+        borderColor: '#95a5a6',
+        backgroundColor: 'rgba(149,165,166,0.06)',
+        pointRadius: 0,
+        borderWidth: 1.5,
+        fill: false,
+    });
+
+    chart2 = new Chart(document.getElementById('fw-compare-chart'), {
+        type: 'line',
+        data: { datasets },
+        options: {
+            responsive: true, interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: {size:11} } },
+                tooltip: { callbacks: { label: function(ctx) { return ctx.dataset.label + ': ' + parseFloat(ctx.parsed.y).toFixed(2) + ' ' + unit; } } } },
+            scales: { x: { type: 'time', time: { unit: 'month', displayFormats: { month: 'yyyy-MM' } }, ticks: { maxTicksLimit: 16 } }, y: { title: { display: true, text: unit } } }
+        }
+    });
+
+    document.getElementById('fw-compare-result').style.display = 'block';
+    const passed = d.metrics.filter(m => m.status === 'success');
+    document.getElementById('fw-warning').textContent =
+        `回测最优模型：${passed.find(m => m.model_id === d.selected_model)?.model_name || d.selected_model}；图中仅显示通过回测的模型。`;
+    document.getElementById('fw-warning').className = 'flash flash-success';
+    document.getElementById('fw-warning').style.display = 'block';
+}
+})();
+</script>
+{% endblock %}

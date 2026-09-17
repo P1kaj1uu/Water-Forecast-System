@@ -1,0 +1,237 @@
+{% extends "base.html" %}
+{% block title %}统计分析 - 水利预测系统{% endblock %}
+{% block content %}
+
+<div class="page-header"><h1>统计分析</h1><div class="subtitle">多维度水文数据统计特征与关联分析</div></div>
+
+<div class="card">
+    <div class="card-header"><h3>分析参数</h3></div>
+    <div class="card-body">
+        <form id="af-form" class="filter-bar">
+            <select id="af-station" class="form-control">{% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}</select>
+            <select id="af-type" class="form-control">{% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}</select>
+            <select id="af-year" class="form-control"><option value="2022">2022年</option><option value="2023">2023年</option><option value="2024">2024年</option><option value="2025">2025年</option><option value="2026" selected>2026年</option></select>
+            <button type="submit" class="btn btn-primary">生成分析</button>
+        </form>
+    </div>
+</div>
+
+<div id="af-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.75rem;">正在生成分析...</p></div>
+
+<div id="af-results" style="display:none;">
+    <!-- 第一行：雷达图 + 混合图 -->
+    <div class="chart-grid-2">
+        <div class="chart-wrapper"><canvas id="chart-radar"></canvas><div class="chart-title">多维度综合指标雷达图</div></div>
+        <div class="chart-wrapper"><canvas id="chart-mixed"></canvas><div class="chart-title">月度均值与极值混合展示</div></div>
+    </div>
+    <!-- 第二行：堆叠面积 + 气泡图 -->
+    <div class="chart-grid-2">
+        <div class="chart-wrapper"><canvas id="chart-stacked"></canvas><div class="chart-title">各站点堆叠面积对比</div></div>
+        <div class="chart-wrapper"><canvas id="chart-bubble"></canvas><div class="chart-title">径流量-水位-降水量关联分析</div></div>
+    </div>
+    <!-- 统计表 -->
+    <div class="card">
+        <div class="card-header"><h3>月度统计表</h3></div>
+        <div class="table-wrapper"><table class="data-table" id="af-table"><thead><tr><th>月份</th><th>均值</th><th>最大值</th><th>最小值</th><th>变幅</th><th>数据天数</th></tr></thead><tbody></tbody></table></div>
+    </div>
+</div>
+
+<script>
+(function(){
+const unitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+const colors = ['#2980b9','#27ae60','#e67e22','#8e44ad','#e74c3c','#1abc9c'];
+let charts = {};
+
+document.getElementById('af-form').addEventListener('submit', async function(e) {
+    e.preventDefault();
+    const station = document.getElementById('af-station').value;
+    const type = document.getElementById('af-type').value;
+    const year = document.getElementById('af-year').value;
+
+    document.getElementById('af-loading').style.display = 'block';
+    document.getElementById('af-results').style.display = 'none';
+
+    try {
+        const r = await fetch(`/api/yearly/${station}/${type}/${year}`);
+        const yearly = await r.json();
+        const r2 = await fetch(`/api/station-summary/${station}?year=${year}`);
+        const summary = await r2.json();
+        renderAnalysis(yearly, summary, station, type, year);
+    } catch(err) {
+        alert('分析失败: ' + err.message);
+    } finally {
+        document.getElementById('af-loading').style.display = 'none';
+    }
+});
+
+function renderAnalysis(data, summary, station, type, year) {
+    Object.values(charts).forEach(c => { if (c) c.destroy(); });
+    charts = {};
+    const unit = unitMap[type] || '';
+
+    if (data.length === 0) return;
+
+    const months = data.map(d => d.month + '月');
+    const avgs = data.map(d => d.avg_val);
+    const maxs = data.map(d => d.max_val);
+    const mins = data.map(d => d.min_val);
+    const ranges = data.map(d => (d.max_val - d.min_val));
+
+    // ===== 雷达图 =====
+    const radarLabels = ['月均值', '月峰值', '月谷值', '月变幅'];
+    charts.radar = new Chart(document.getElementById('chart-radar'), {
+        type: 'radar',
+        data: {
+            labels: radarLabels,
+            datasets: [{
+                label: year + '年',
+                data: [
+                    avgs.reduce((a,b)=>a+b,0) / avgs.length,
+                    Math.max(...maxs),
+                    Math.min(...mins),
+                    ranges.reduce((a,b)=>a+b,0) / ranges.length,
+                ],
+                backgroundColor: 'rgba(41,128,185,0.2)',
+                borderColor: '#2980b9',
+                borderWidth: 2,
+                pointBackgroundColor: '#2980b9',
+                pointRadius: 4,
+            }]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: 'bottom' } },
+            scales: { r: { beginAtZero: false, ticks: { font: { size: 10 } } } }
+        }
+    });
+
+    // ===== 混合图 (柱+线) =====
+    charts.mixed = new Chart(document.getElementById('chart-mixed'), {
+        type: 'bar',
+        data: {
+            labels: months,
+            datasets: [
+                {
+                    label: '月均值 (' + unit + ')',
+                    data: avgs,
+                    backgroundColor: 'rgba(41,128,185,0.6)',
+                    borderColor: '#2980b9',
+                    borderWidth: 1,
+                    order: 2,
+                },
+                {
+                    label: '月峰值',
+                    data: maxs,
+                    type: 'line',
+                    borderColor: '#e74c3c',
+                    backgroundColor: 'rgba(231,76,60,0.1)',
+                    pointRadius: 3,
+                    pointBackgroundColor: '#e74c3c',
+                    borderWidth: 2,
+                    tension: 0.3,
+                    order: 1,
+                },
+                {
+                    label: '月谷值',
+                    data: mins,
+                    type: 'line',
+                    borderColor: '#2980b9',
+                    backgroundColor: 'rgba(41,128,185,0.1)',
+                    pointRadius: 3,
+                    pointBackgroundColor: '#2980b9',
+                    borderWidth: 2,
+                    borderDash: [4, 4],
+                    tension: 0.3,
+                    order: 1,
+                },
+            ]
+        },
+        options: {
+            responsive: true,
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: { size: 11 } } } },
+            scales: { y: { beginAtZero: false, title: { display: true, text: unit } } }
+        }
+    });
+
+    // ===== 堆叠面积图（多站点） =====
+    const stations = ['station_a', 'station_b', 'station_c'];
+    const stationLabels = {'station_a':'上游干流','station_b':'支流汇入','station_c':'下游控制'};
+    const endDate = year + '-12-31';
+    const promises = stations.map(sid =>
+        fetch(`/api/yearly/${sid}/${type}/${year}`).then(r => r.json())
+    );
+    Promise.all(promises).then(results => {
+        charts.stacked = new Chart(document.getElementById('chart-stacked'), {
+            type: 'line',
+            data: {
+                labels: months,
+                datasets: results.map((d, i) => ({
+                    label: stationLabels[stations[i]] || stations[i],
+                    data: d.map(p => p.avg_val),
+                    borderColor: colors[i % colors.length],
+                    backgroundColor: colors[i % colors.length] + '30',
+                    pointRadius: 2,
+                    borderWidth: 2,
+                    fill: true,
+                    tension: 0.3,
+                }))
+            },
+            options: {
+                responsive: true,
+                plugins: { legend: { position: 'top', labels: { boxWidth: 12, padding: 10, font: { size: 11 } } } },
+                scales: { y: { beginAtZero: false, title: { display: true, text: unit } } }
+            }
+        });
+    });
+
+    // ===== 气泡图（相关性） =====
+    fetch(`/api/correlation/${station}?start=${year}-01-01&end=${year}-12-31`)
+        .then(r => r.json())
+        .then(corrData => {
+            const bubbles = corrData.filter(d => d.water_level != null && d.rainfall != null).map(d => ({
+                x: d.flow,
+                y: d.water_level,
+                r: Math.max(4, (d.rainfall || 0) / 2),
+            }));
+            if (bubbles.length === 0) {
+                document.getElementById('chart-bubble').parentNode.innerHTML += '<p style="text-align:center;color:var(--text-muted);font-size:0.85rem;">相关性数据不足（需同时有径流量、水位、降水量数据）</p>';
+                return;
+            }
+            charts.bubble = new Chart(document.getElementById('chart-bubble'), {
+                type: 'bubble',
+                data: {
+                    datasets: [{
+                        label: year + '年 流量-水位-降水',
+                        data: bubbles,
+                        backgroundColor: 'rgba(41,128,185,0.5)',
+                        borderColor: '#2980b9',
+                        borderWidth: 1,
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { title: { display: true, text: '径流量 (m\u00B3/s)' } },
+                        y: { title: { display: true, text: '水位 (m)' } },
+                    }
+                }
+            });
+        });
+
+    // ===== 统计表 =====
+    const tbody = document.querySelector('#af-table tbody');
+    tbody.innerHTML = '';
+    for (const d of data) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `<td>${d.month}月</td><td>${d.avg_val}</td><td>${d.max_val}</td><td>${d.min_val}</td><td>${(d.max_val - d.min_val).toFixed(2)}</td><td>${d.days} 天</td>`;
+        tbody.appendChild(tr);
+    }
+
+    document.getElementById('af-results').style.display = 'block';
+}
+
+setTimeout(() => document.getElementById('af-form').requestSubmit(), 400);
+})();
+</script>
+{% endblock %}

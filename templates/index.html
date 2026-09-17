@@ -1,0 +1,254 @@
+{% extends "base.html" %}
+{% block title %}首页看板 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>系统看板</h1>
+    <div class="subtitle" id="dash-date"></div>
+</div>
+
+<!-- 台账汇总行（无卡片） -->
+<div class="summary-bar" id="summary-bar">
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">历史数据</span></div>
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">监测站点</span></div>
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">覆盖天数</span></div>
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">预测次数</span></div>
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">未确认预警</span></div>
+    <div class="sum-item"><span class="sum-num">—</span><span class="sum-label">启用规则</span></div>
+</div>
+
+<!-- 工作台：主区 + 右栏 -->
+<div class="workspace">
+    <div class="ws-main">
+        <div class="panel">
+            <div class="panel-head">
+                <span>年度月均演变</span>
+                <span class="panel-tools">
+                    <select id="dash-station" class="mini-select">
+                        {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+                    </select>
+                    <select id="dash-type" class="mini-select">
+                        {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}</option>{% endfor %}
+                    </select>
+                    <select id="dash-year" class="mini-select"></select>
+                </span>
+            </div>
+            <div class="panel-body">
+                <canvas id="chart-yearly" style="max-height:300px;"></canvas>
+            </div>
+        </div>
+
+        <div class="ws-two">
+            <div class="panel">
+                <div class="panel-head"><span>类型数据占比</span></div>
+                <div class="panel-body"><canvas id="chart-pie"></canvas></div>
+            </div>
+            <div class="panel">
+                <div class="panel-head"><span>类型量级概况</span></div>
+                <div class="panel-body" id="type-table"><div class="loading"><div class="spinner"></div></div></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="ws-side">
+        <div class="panel">
+            <div class="panel-head"><span>预警状态</span><a href="{{ url_for('alert_records_page') }}" class="panel-link">记录 →</a></div>
+            <div class="panel-body" id="alert-panel"><div class="loading"><div class="spinner"></div></div></div>
+        </div>
+        <div class="panel">
+            <div class="panel-head"><span>最近预警</span></div>
+            <div class="panel-body" id="recent-alerts"><div class="empty-state"><p>暂无预警记录</p></div></div>
+        </div>
+        <div class="panel">
+            <div class="panel-head"><span>测站覆盖</span></div>
+            <div class="panel-body" id="station-panel"><div class="loading"><div class="spinner"></div></div></div>
+        </div>
+    </div>
+</div>
+
+<!-- 功能导航：分组文字菜单 -->
+<div class="section-title">功能导航</div>
+<div class="menu-links">
+    <div class="menu-group">
+        <div class="menu-title">数据管理</div>
+        <a href="{{ url_for('data_add') }}">录入观测</a>
+        <a href="{{ url_for('data_page') }}">数据查询与导入</a>
+        <a href="{{ url_for('quality_page') }}">质量检查</a>
+        <a href="{{ url_for('imputation_page') }}">缺测插补</a>
+    </div>
+    <div class="menu-group">
+        <div class="menu-title">分析研判</div>
+        <a href="{{ url_for('analysis_page') }}">统计分析</a>
+        <a href="{{ url_for('trend_page') }}">趋势检验</a>
+        <a href="{{ url_for('frequency_page') }}">频率分析</a>
+        <a href="{{ url_for('compare_page') }}">数据对比</a>
+    </div>
+    <div class="menu-group">
+        <div class="menu-title">预测预警</div>
+        <a href="{{ url_for('forecast_page') }}">单模型预测</a>
+        <a href="{{ url_for('ensemble_page') }}">集成预测</a>
+        <a href="{{ url_for('records_page') }}">预测档案</a>
+        <a href="{{ url_for('alerts_page') }}">预警规则</a>
+        <a href="{{ url_for('alert_records_page') }}">预警记录</a>
+    </div>
+    <div class="menu-group">
+        <div class="menu-title">系统</div>
+        <a href="{{ url_for('stations_page') }}">测站管理</a>
+        <a href="{{ url_for('training_page') }}">训练档案</a>
+        <a href="{{ url_for('system_page') }}">系统管理</a>
+        <a href="{{ url_for('about_page') }}">系统介绍</a>
+    </div>
+</div>
+
+<script>
+(async function(){
+const labelMap = { 'flow': '径流量', 'water_level': '水位', 'rainfall': '降水量' };
+const typeUnitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+let pieChart = null, yearlyChart = null;
+
+
+    document.getElementById('dash-date').textContent =
+        '统计截至 ' + new Date().toLocaleDateString('zh-CN');
+    const d = await fetch('/api/dashboard').then(r => r.json());
+
+    // 汇总行
+    const s = d.stats;
+    document.getElementById('summary-bar').innerHTML = `
+        <div class="sum-item"><span class="sum-num">${s.total_records}</span><span class="sum-label">历史数据</span></div>
+        <div class="sum-item"><span class="sum-num">${s.stations}</span><span class="sum-label">监测站点</span></div>
+        <div class="sum-item"><span class="sum-num">${s.date_span}</span><span class="sum-label">覆盖天数</span></div>
+        <div class="sum-item"><span class="sum-num">${s.forecast_count}</span><span class="sum-label">预测次数</span></div>
+        <div class="sum-item"><span class="sum-num" style="color:var(--orange);">${d.alerts.unacknowledged}</span><span class="sum-label">未确认预警</span></div>
+        <div class="sum-item"><span class="sum-num" style="color:var(--blue);">${d.alerts.active_rules}</span><span class="sum-label">启用规则</span></div>`;
+
+    // 预警状态（紧凑）
+    const a = d.alerts;
+    document.getElementById('alert-panel').innerHTML = `
+        <div class="alert-rows">
+            <div class="alert-row"><span class="k">未确认</span><span class="v ${a.unacknowledged > 0 ? 'warn' : ''}">${a.unacknowledged}</span></div>
+            <div class="alert-row"><span class="k">严重</span><span class="v ${a.critical > 0 ? 'danger' : ''}">${a.critical}</span></div>
+            <div class="alert-row"><span class="k">历史总数</span><span class="v">${a.total}</span></div>
+        </div>
+        <div style="margin-top:0.5rem;font-size:0.78rem;">
+            ${a.critical > 0 ? '<span class="tag tag-red">存在严重预警未处理</span>' : '<span class="tag tag-green">无严重预警</span>'}
+        </div>`;
+
+    // 最近预警（列表）
+    const box = document.getElementById('recent-alerts');
+    if (d.recent_alerts.length) {
+        const sev = { 'critical': '严重', 'warning': '警告', 'info': '提示' };
+        const sevCls = { 'critical': 'tag-red', 'warning': 'tag-orange', 'info': 'tag-blue' };
+        box.innerHTML = d.recent_alerts.map(r => `
+            <div class="alert-line">
+                <span class="tag ${sevCls[r.severity] || 'tag-gray'}">${sev[r.severity] || r.severity}</span>
+                <span class="txt">${r.message}</span>
+                <span class="tm">${r.triggered_at.slice(5, 16)}</span>
+            </div>`).join('');
+    }
+
+    // 测站覆盖（紧凑表）
+    document.getElementById('station-panel').innerHTML = `
+        <div class="mini-table">
+        ${d.stations.map(st => `
+            <div class="mini-row">
+                <span class="sname">${st.name}</span>
+                <span class="scnt">${st.record_count} 条</span>
+                <span class="sdot ${st.record_count > 0 ? 'dot-green' : 'dot-gray'}"></span>
+            </div>`).join('')}
+        </div>`;
+
+    // 类型占比
+    const types = d.type_stats;
+    if (types.length) {
+        pieChart = new Chart(document.getElementById('chart-pie'), {
+            type: 'doughnut',
+            data: { labels: types.map(t => labelMap[t.data_type] || t.data_type),
+                datasets: [{ data: types.map(t => t.record_count),
+                    backgroundColor: ['#2e6f95', '#c05c2c', '#3d7a4d'],
+                    borderColor: '#fffdf8', borderWidth: 2 }] },
+            options: { responsive: true, plugins: { legend: { position: 'bottom', labels: { padding: 8, font: { size: 12 } } } }, cutout: '58%' }
+        });
+    }
+
+    // 类型量级
+    document.getElementById('type-table').innerHTML = `
+        <div class="mini-table">
+        ${types.map(t => `<div class="mini-row">
+            <span class="sname">${labelMap[t.data_type] || t.data_type}</span>
+            <span class="scnt">${t.record_count} 条</span>
+        </div>
+        <div class="mini-sub">均值 ${t.avg_value === null ? '—' : t.avg_value} · 最大 ${t.max_value === null ? '—' : t.max_value}</div>`).join('')}
+        </div>`;
+
+    // 年度演变：年份下拉按有数据的年份动态生成
+    function loadYears() {
+        const sid = document.getElementById('dash-station').value;
+        const tid = document.getElementById('dash-type').value;
+        return fetch(`/api/available-years/${sid}/${tid}`).then(r => r.json()).then(data => {
+            const years = data.years || [];
+            const sel = document.getElementById('dash-year');
+            if (!years.length) {
+                sel.innerHTML = '<option value="">无数据</option>';
+                return null;
+            }
+            const current = sel.value;
+            sel.innerHTML = years.slice().reverse().map(y => `<option value="${y}">${y} 年</option>`).join('');
+            // 保持当前选择；否则默认最近有数据的年份
+            if (current && years.includes(parseInt(current, 10))) sel.value = current;
+            return parseInt(sel.value, 10) || years[years.length - 1];
+        });
+    }
+
+    function loadYearly() {
+        const sid = document.getElementById('dash-station').value;
+        const tid = document.getElementById('dash-type').value;
+        const year = document.getElementById('dash-year').value;
+        if (!year) return;
+        fetch(`/api/yearly/${sid}/${tid}/${year}`).then(r => r.json()).then(data => {
+            if (!data.length) {
+                if (yearlyChart) yearlyChart.destroy();
+                yearlyChart = null;
+                const body = document.getElementById('chart-yearly').parentNode;
+                let tip = body.querySelector('.chart-empty-tip');
+                if (!tip) {
+                    tip = document.createElement('div');
+                    tip.className = 'chart-empty-tip';
+                    tip.textContent = '该年份暂无观测数据';
+                    body.appendChild(tip);
+                }
+                tip.style.display = 'block';
+                return;
+            }
+            const body = document.getElementById('chart-yearly').parentNode;
+            const tip = body.querySelector('.chart-empty-tip');
+            if (tip) tip.style.display = 'none';
+            if (yearlyChart) yearlyChart.destroy();
+            yearlyChart = new Chart(document.getElementById('chart-yearly'), {
+                type: 'bar',
+                data: {
+                    labels: data.map(x => x.month + '月'),
+                    datasets: [
+                        { type: 'bar', label: '月均', data: data.map(x => x.avg_val),
+                          backgroundColor: '#c9d8dd', borderColor: '#2e6f95', borderWidth: 1, borderRadius: 2 },
+                        { type: 'line', label: '月最大', data: data.map(x => x.max_val),
+                          borderColor: '#b03a2e', borderWidth: 1.8, pointRadius: 2.5, tension: 0.25 },
+                    ]
+                },
+                options: { responsive: true, plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } } },
+                    scales: { y: { title: { display: true, text: (labelMap[tid] || tid) + '（' + (typeUnitMap[tid] || '') + '）' } } } }
+            });
+        }).catch(() => {});
+    }
+    async function refreshYearly() {
+        await loadYears();
+        loadYearly();
+    }
+    ['dash-station', 'dash-type'].forEach(id => {
+        document.getElementById(id).addEventListener('change', refreshYearly);
+    });
+    document.getElementById('dash-year').addEventListener('change', loadYearly);
+    refreshYearly();
+
+})();
+</script>
+{% endblock %}

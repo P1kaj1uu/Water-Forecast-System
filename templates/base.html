@@ -1,0 +1,178 @@
+{% if is_partial %}
+{{ self.head() }}
+{{ self.content() }}
+{% else %}
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}水情预测预警信息平台{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-adapter-date-fns@3/dist/chartjs-adapter-date-fns.bundle.min.js"></script>
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <!-- 左侧固定导航 -->
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-brand">
+            <img class="brand-mark" src="{{ url_for('static', filename='brand-icon.png') }}" alt="系统图标" width="38" height="38">
+            <div class="brand-text">
+                <div class="brand-name">水情预测预警<br>信息平台</div>
+            </div>
+        </div>
+
+        <nav class="sidebar-nav">
+            <div class="nav-section">
+                <div class="nav-section-title">总览</div>
+                <a href="{{ url_for('index') }}" class="nav-item {% if request.path == '/' %}active{% endif %}" data-nav>首页看板</a>
+            </div>
+            <div class="nav-section">
+                <div class="nav-section-title">数据管理</div>
+                <a href="{{ url_for('data_page') }}" class="nav-item {% if request.path.startswith('/data') %}active{% endif %}" data-nav>观测数据</a>
+                <a href="{{ url_for('quality_page') }}" class="nav-item {% if request.path == '/quality' %}active{% endif %}" data-nav>质量检查</a>
+                <a href="{{ url_for('imputation_page') }}" class="nav-item {% if request.path == '/imputation' %}active{% endif %}" data-nav>缺测插补</a>
+            </div>
+            <div class="nav-section">
+                <div class="nav-section-title">分析研判</div>
+                <a href="{{ url_for('analysis_page') }}" class="nav-item {% if request.path == '/analysis' %}active{% endif %}" data-nav>统计分析</a>
+                <a href="{{ url_for('trend_page') }}" class="nav-item {% if request.path == '/trend' %}active{% endif %}" data-nav>趋势检验</a>
+                <a href="{{ url_for('frequency_page') }}" class="nav-item {% if request.path == '/frequency' %}active{% endif %}" data-nav>频率分析</a>
+                <a href="{{ url_for('compare_page') }}" class="nav-item {% if request.path == '/compare' %}active{% endif %}" data-nav>数据对比</a>
+            </div>
+            <div class="nav-section">
+                <div class="nav-section-title">预测预警</div>
+                <a href="{{ url_for('forecast_page') }}" class="nav-item {% if request.path == '/forecast' %}active{% endif %}" data-nav>单模型预测</a>
+                <a href="{{ url_for('ensemble_page') }}" class="nav-item {% if request.path == '/ensemble' %}active{% endif %}" data-nav>集成预测</a>
+                <a href="{{ url_for('records_page') }}" class="nav-item {% if request.path.startswith('/records') %}active{% endif %}" data-nav>预测档案</a>
+                <a href="{{ url_for('alerts_page') }}" class="nav-item {% if request.path.startswith('/alerts') and not request.path.startswith('/alert-records') %}active{% endif %}" data-nav>预警规则</a>
+                <a href="{{ url_for('alert_records_page') }}" class="nav-item {% if request.path == '/alert-records' %}active{% endif %}" data-nav>预警记录</a>
+            </div>
+            <div class="nav-section">
+                <div class="nav-section-title">系统</div>
+                <a href="{{ url_for('stations_page') }}" class="nav-item {% if request.path.startswith('/stations') %}active{% endif %}" data-nav>测站管理</a>
+                <a href="{{ url_for('training_page') }}" class="nav-item {% if request.path == '/training' %}active{% endif %}" data-nav>训练档案</a>
+                <a href="{{ url_for('system_page') }}" class="nav-item {% if request.path == '/system' %}active{% endif %}" data-nav>系统管理</a>
+                <a href="{{ url_for('about_page') }}" class="nav-item {% if request.path == '/about' %}active{% endif %}" data-nav>系统介绍</a>
+            </div>
+        </nav>
+
+        <div class="sidebar-foot">
+            <span class="meta-item" id="clock">—</span>
+        </div>
+    </aside>
+
+    <!-- 内容区 -->
+    <div class="main-wrap" id="main-wrap">
+        <button class="sidebar-toggle" id="sidebar-toggle" aria-label="切换导航">☰</button>
+        <main>
+            <div class="container-wide">
+                {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                    <div class="flash flash-{{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                {% endwith %}
+                {% block content %}{% endblock %}
+            </div>
+        </main>
+        <footer class="footer">
+            <div class="container">
+                <p>{{ config.SYSTEM_NAME if config else '水情预测预警信息平台' }} · 水文监测 · 模型回测 · 趋势研判 · 阈值预警</p>
+            </div>
+        </footer>
+    </div>
+
+    <script>
+    (function () {
+        var clock = document.getElementById('clock');
+        function tick() {
+            var now = new Date();
+            var pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+            if (clock) clock.textContent = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) +
+                ' ' + pad(now.getHours()) + ':' + pad(now.getMinutes()) + ':' + pad(now.getSeconds());
+        }
+        tick();
+        setInterval(tick, 1000);
+
+        // 窄屏：汉堡按钮切换侧边栏
+        var toggle = document.getElementById('sidebar-toggle');
+        var sidebar = document.getElementById('sidebar');
+        if (toggle) toggle.addEventListener('click', function () {
+            sidebar.classList.toggle('open');
+        });
+
+        // ===== 无刷新导航：点击菜单局部加载内容，不整页刷新 =====
+        var navLinks = document.querySelectorAll('.sidebar-nav a.nav-item[data-nav]');
+
+        function setActive(link) {
+            navLinks.forEach(function (x) { x.classList.remove('active'); });
+            if (link) link.classList.add('active');
+        }
+
+        function execScripts(container) {
+            container.querySelectorAll('script').forEach(function (old) {
+                var s = document.createElement('script');
+                if (old.src) { s.src = old.src; } else { s.textContent = old.textContent; }
+                old.parentNode.replaceChild(s, old);
+            });
+        }
+
+        async function navigate(url, link) {
+            setActive(link);
+            // 窄屏自动收起侧边栏
+            if (sidebar && window.innerWidth <= 900) sidebar.classList.remove('open');
+            try {
+                var resp = await fetch(url, {
+                    headers: { 'X-Partial': '1' },
+                    cache: 'no-store',          // 禁用缓存，始终拿最新内容
+                });
+                if (!resp.ok) { window.location.href = url; return; }
+                var html = await resp.text();
+                var doc = new DOMParser().parseFromString(html, 'text/html');
+                // 页面特有样式/脚本（head block）并入页面 head，按特征去重
+                Array.prototype.forEach.call(doc.head.querySelectorAll('style, script'), function (el) {
+                    var key = el.src || el.textContent.slice(0, 120);
+                    var dup = false;
+                    Array.prototype.forEach.call(document.head.querySelectorAll('style, script'), function (ex) {
+                        if ((ex.src && ex.src === el.src) || (!ex.src && !el.src && ex.textContent.slice(0, 120) === key)) dup = true;
+                    });
+                    if (!dup) document.head.appendChild(el);
+                });
+                var container = document.querySelector('main .container-wide');
+                container.innerHTML = '';
+                Array.prototype.forEach.call(doc.body.childNodes, function (n) {
+                    container.appendChild(n);
+                });
+                execScripts(container);
+                history.pushState({}, '', url);
+                // 保持当前滚动位置（不跳回顶部）
+            } catch (e) {
+                // 任何异常回退到整页跳转，保证页面可用
+                window.location.href = url;
+            }
+        }
+
+        navLinks.forEach(function (a) {
+            a.addEventListener('click', function (e) {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                var url = a.getAttribute('href');
+                if (!url || url.startsWith('#')) return;
+                e.preventDefault();
+                navigate(url, a);
+            });
+        });
+
+        // 浏览器前进/后退：回退到整页加载，保证一致
+        window.addEventListener('popstate', function () {
+            window.location.reload();
+        });
+    })();
+    </script>
+</body>
+</html>
+{% endif %}

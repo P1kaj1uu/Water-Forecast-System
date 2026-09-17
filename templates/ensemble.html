@@ -1,0 +1,210 @@
+{% extends "base.html" %}
+{% block title %}集成预测 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>多模型集成预测</h1>
+    <div class="subtitle">SARIMA / Holt-Winters / 季节性基线 按权重组合，以成员离散度构造置信区间</div>
+</div>
+
+<div class="fc-layout">
+    <div class="fc-sidebar">
+        <h3>集成参数</h3>
+        <div class="form-group">
+            <label for="en-station">监测站点</label>
+            <select id="en-station" class="form-control">
+                {% for s in stations %}<option value="{{ s.id }}">{{ s.name }}</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="en-type">数据类型</label>
+            <select id="en-type" class="form-control">
+                {% for t in data_types %}<option value="{{ t.id }}">{{ t.label }}（{{ t.unit }}）</option>{% endfor %}
+            </select>
+        </div>
+        <div class="form-group">
+            <label for="en-mode">集成策略</label>
+            <select id="en-mode" class="form-control">
+                {% for m in modes %}<option value="{{ m.id }}">{{ m.label }}</option>{% endfor %}
+            </select>
+            <div class="model-info" id="en-mode-desc"></div>
+        </div>
+        <div class="form-group">
+            <label for="en-periods">预测步长（天）</label>
+            <input type="number" id="en-periods" value="90" min="1" max="365" class="form-control">
+        </div>
+        <button id="en-run" class="btn btn-primary btn-lg">执行集成预测</button>
+    </div>
+
+    <div>
+        <div id="en-loading" class="loading" style="display:none;"><div class="spinner"></div><p style="margin-top:0.6rem;">正在训练成员模型并集成…</p></div>
+        <div id="en-init" class="card"><div class="card-body"><div class="empty-state"><p>选择站点、类型与集成策略后执行预测</p></div></div></div>
+        <div id="en-result" style="display:none;">
+            <div id="en-verdict"></div>
+            <div class="metrics-grid" id="en-metrics"></div>
+            <div class="card">
+                <div class="card-header"><h3>成员模型权重</h3></div>
+                <div class="card-body" id="en-weights"></div>
+            </div>
+            <div class="chart-grid-2">
+                <div class="chart-wrapper"><canvas id="en-chart"></canvas><div class="chart-title">集成预测（粗线=集成值，浅带=95%区间，细线=成员）</div></div>
+                <div class="chart-wrapper"><canvas id="en-endchart"></canvas><div class="chart-title">成员预测终值对比</div></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>回测指标</h3></div>
+                <div class="card-body" id="en-metrics-table"></div>
+            </div>
+            <div class="card">
+                <div class="card-header"><h3>历史集成记录</h3></div>
+                <div class="card-body" id="en-records"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+const modeDesc = { {% for m in modes %}"{{ m.id }}": "{{ m.desc }}",{% endfor %} };
+const unitMap = { {% for t in data_types %}"{{ t.id }}": "{{ t.unit }}",{% endfor %} };
+const memberColors = { 'sarima': '#b03a2e', 'holt_winters': '#2e6f95', 'naive': '#3d7a4d' };
+let chartEn = null, chartEnd = null;
+
+document.getElementById('en-mode').addEventListener('change', function () {
+    document.getElementById('en-mode-desc').textContent = modeDesc[this.value] || '';
+});
+document.getElementById('en-mode-desc').textContent = modeDesc['equal'] || '';
+
+document.getElementById('en-run').addEventListener('click', async function () {
+    const body = {
+        station_id: document.getElementById('en-station').value,
+        data_type: document.getElementById('en-type').value,
+        weight_mode: document.getElementById('en-mode').value,
+        periods: Math.min(Math.max(parseInt(document.getElementById('en-periods').value) || 90, 1), 365),
+    };
+    document.getElementById('en-loading').style.display = 'block';
+    document.getElementById('en-init').style.display = 'none';
+    document.getElementById('en-result').style.display = 'none';
+    try {
+        const resp = await fetch('/api/ensemble-forecast', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+        });
+        const d = await resp.json();
+        if (!resp.ok) {
+            document.getElementById('en-verdict').innerHTML = `<div class="verdict verdict-red">${d.error || '预测失败'}</div>`;
+            document.getElementById('en-result').style.display = 'block';
+            return;
+        }
+        render(d);
+    } catch (e) {
+        document.getElementById('en-verdict').innerHTML = `<div class="verdict verdict-red">请求异常：${e.message}</div>`;
+        document.getElementById('en-result').style.display = 'block';
+    } finally {
+        document.getElementById('en-loading').style.display = 'none';
+    }
+});
+
+function render(d) {
+    const unit = unitMap[d.data_type] || '';
+    const avg = d.values.reduce((a, b) => a + b, 0) / d.values.length;
+    const peak = Math.max(...d.values), trough = Math.min(...d.values);
+
+    document.getElementById('en-verdict').innerHTML = `
+        <div class="verdict">
+            集成策略：<strong>${d.weight_mode_label}</strong>；有效成员 ${Object.keys(d.members).length} 个，
+            回测最优：${d.selected_model_name}。预测均值 ${avg.toFixed(2)} ${unit}，
+            峰值 ${peak.toFixed(2)}，谷值 ${trough.toFixed(2)}。
+        </div>`;
+
+    document.getElementById('en-metrics').innerHTML = `
+        <div class="metric-card"><div class="metric-value">${avg.toFixed(2)}</div><div class="metric-label">预测均值 (${unit})</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--red);">${peak.toFixed(2)}</div><div class="metric-label">预测峰值</div></div>
+        <div class="metric-card"><div class="metric-value" style="color:var(--blue);">${trough.toFixed(2)}</div><div class="metric-label">预测谷值</div></div>
+        <div class="metric-card"><div class="metric-value" style="font-size:1rem;">${d.weight_mode_label}</div><div class="metric-label">集成策略</div></div>
+        <div class="metric-card"><div class="metric-value">${d.quality ? d.quality.quality_score : '—'}</div><div class="metric-label">数据质量</div></div>`;
+
+    // 权重
+    document.getElementById('en-weights').innerHTML = Object.entries(d.members).map(([mid, m]) => `
+        <div style="margin-bottom:0.6rem;">
+            <div style="display:flex;justify-content:space-between;font-size:0.8rem;">
+                <span><span class="badge-dot" style="background:${memberColors[mid] || '#2e6f95'};"></span>${m.label}</span>
+                <span style="font-variant-numeric:tabular-nums;">权重 ${(m.weights * 100).toFixed(1)}%</span>
+            </div>
+            <div class="weight-bar"><span style="width:${(m.weights * 100).toFixed(1)}%;background:${memberColors[mid] || '#2e6f95'};"></span></div>
+        </div>`).join('');
+
+    // 回测指标表
+    document.getElementById('en-metrics-table').innerHTML = `
+        <div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>模型</th><th>MAE</th><th>RMSE</th><th>MAPE</th><th>NSE</th><th>状态</th></tr></thead>
+        <tbody>${d.metrics.map(m => m.status === 'success'
+            ? `<tr class="${m.model_id === d.selected_model ? 'row-selected' : ''}"><td>${m.model_name}${m.model_id === d.selected_model ? '（最优）' : ''}</td>
+               <td class="num">${m.mae.toFixed(3)}</td><td class="num">${m.rmse.toFixed(3)}</td>
+               <td class="num">${m.mape === null ? '—' : m.mape.toFixed(2) + '%'}</td><td class="num">${m.nse === null ? '—' : m.nse.toFixed(3)}</td>
+               <td><span class="tag tag-green">通过</span></td></tr>`
+            : `<tr><td>${m.model_name}</td><td colspan="5"><span class="tag tag-red">未通过回测</span></td></tr>`).join('')}
+        </tbody></table></div>`;
+
+    // 集成图
+    if (chartEn) chartEn.destroy();    const datasets = [];
+    Object.entries(d.members).forEach(([mid, m]) => {
+        datasets.push({
+            label: m.label + '（成员）',
+            data: d.dates.map((x, i) => ({ x, y: m.values[i] })),
+            borderColor: memberColors[mid] || '#8fa9a4', borderWidth: 1.2, borderDash: [4, 3],
+            pointRadius: 0, fill: false, tension: 0.2,
+        });
+    });
+    const hl = d.history_dates.slice(-540), hv = d.history_values.slice(-540);
+    datasets.unshift(
+        { label: '历史观测', data: hl.map((x, i) => ({ x, y: hv[i] })), borderColor: '#7d8a86', borderWidth: 1.3, pointRadius: 0, fill: false },
+        { label: '集成预测', data: d.dates.map((x, i) => ({ x, y: d.values[i] })), borderColor: '#123a3c', borderWidth: 2.6, pointRadius: 0, fill: false, tension: 0.2 },
+        { label: '95% 区间上界', data: d.dates.map((x, i) => ({ x, y: d.upper_bound[i] })), borderColor: 'rgba(46,111,149,0.3)', borderWidth: 1, borderDash: [5, 5], pointRadius: 0, fill: false },
+        { label: '95% 区间下界', data: d.dates.map((x, i) => ({ x, y: d.lower_bound[i] })), borderColor: 'rgba(46,111,149,0.3)', borderWidth: 1, borderDash: [5, 5], pointRadius: 0, fill: '-2', hidden: true }
+    );
+    chartEn = new Chart(document.getElementById('en-chart'), {
+        type: 'line', data: { datasets },
+        options: {
+            responsive: true, interaction: { mode: 'index', intersect: false },
+            plugins: { legend: { position: 'top', labels: { boxWidth: 12, font: { size: 11 } } },
+                tooltip: { callbacks: { label: c => c.dataset.label + '：' + parseFloat(c.parsed.y).toFixed(2) + ' ' + unit } } },
+            scales: { x: { type: 'time', time: { unit: 'month' }, ticks: { maxTicksLimit: 14 } }, y: { title: { display: true, text: unit } } }
+        }
+    });
+
+    // 历史记录
+    fetch('/api/ensemble-records').then(r => r.json()).then(recs => {
+        const box = document.getElementById('en-records');
+        if (!recs.length) { box.innerHTML = '<div class="empty-state"><p>暂无集成预测记录</p></div>'; return; }
+        box.innerHTML = `<div class="table-wrapper"><table class="data-table">
+        <thead><tr><th>#</th><th>站点</th><th>类型</th><th>策略</th><th>步长</th><th>时间</th></tr></thead><tbody>` +
+            recs.map(r => `<tr><td class="num">${r.id}</td><td>${r.station_id}</td><td>${r.data_type}</td>
+            <td>${modeDesc[r.weight_mode] || r.weight_mode}</td><td class="num">${r.periods}</td>
+            <td>${r.created_at}</td></tr>`).join('') + '</tbody></table></div>';
+    }).catch(() => {});
+
+    // 成员预测终值对比（横向条形）
+    if (chartEnd) chartEnd.destroy();
+    const endLabels = [], endValues = [], endColors = [];
+    Object.entries(d.members).forEach(([mid, m]) => {
+        endLabels.push(m.label);
+        endValues.push(m.values[m.values.length - 1]);
+        endColors.push(memberColors[mid] || '#2e6f95');
+    });
+    endLabels.push('集成值');
+    endValues.push(d.values[d.values.length - 1]);
+    endColors.push('#123a3c');
+    chartEnd = new Chart(document.getElementById('en-endchart'), {
+        type: 'bar',
+        data: { labels: endLabels, datasets: [{ label: '末段预测值', data: endValues,
+            backgroundColor: endColors, borderRadius: 2 }] },
+        options: { indexAxis: 'y', responsive: true,
+            plugins: { legend: { display: false },
+                tooltip: { callbacks: { label: c => c.parsed.x.toFixed(2) + ' ' + unit } } },
+            scales: { x: { title: { display: true, text: unit } } } }
+    });
+
+    document.getElementById('en-result').style.display = 'block';
+}
+})();
+</script>
+{% endblock %}

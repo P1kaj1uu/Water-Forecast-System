@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}站点管理 - 水利预测系统{% endblock %}
+{% block content %}
+<div class="page-header"><h1>站点管理</h1><div class="subtitle">水文监测站点信息维护</div></div>
+
+<div class="card">
+    <div class="card-header"><h3>站点列表</h3></div>
+    {% if stations %}
+    <div class="table-wrapper">
+        <table class="data-table">
+            <thead><tr><th>编号</th><th>站点名称</th><th>地理位置</th><th>所属水系</th><th>描述</th><th class="col-actions">操作</th></tr></thead>
+            <tbody>
+                {% for s in stations %}
+                <tr>
+                    <td>{{ s.id }}</td>
+                    <td><strong>{{ s.name }}</strong></td>
+                    <td>{{ s.location }}</td>
+                    <td>{{ s.river_sys }}</td>
+                    <td style="font-size:0.85rem;color:var(--text-secondary);max-width:200px;">{{ s.description }}</td>
+                    <td class="col-actions"><a href="{{ url_for('station_edit', station_id=s.id) }}" class="btn btn-sm btn-outline">编辑</a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="empty-state"><p>暂无站点信息</p></div>
+    {% endif %}
+</div>
+{% endblock %}

@@ -1,0 +1,227 @@
+{% extends "base.html" %}
+{% block title %}系统管理 - 水情预测预警信息平台{% endblock %}
+{% block content %}
+
+<div class="page-header">
+    <h1>系统管理</h1>
+    <div class="subtitle">运行状态 · 参数设置 · 数据库备份 · 操作日志</div>
+</div>
+
+<div class="sys-grid">
+    <!-- 左栏：系统概览与操作 -->
+    <div>
+        <div class="card">
+            <div class="card-header"><h3>系统概览</h3><span class="tag tag-blue">{{ version }}</span></div>
+            <div class="card-body">
+                <div class="sys-stat"><span class="k">数据库大小</span><span class="v" id="sys-dbsize">—</span></div>
+                <div class="sys-stat"><span class="k">备份数量</span><span class="v" id="sys-backupcount">—</span></div>
+                <div class="sys-stat"><span class="k">观测记录</span><span class="v">{{ counts.hydrological_data }}</span></div>
+                <div class="sys-stat"><span class="k">预测记录</span><span class="v">{{ counts.forecast_records }}</span></div>
+                <div class="sys-stat"><span class="k">集成预测</span><span class="v">{{ counts.ensemble_records }}</span></div>
+                <div class="sys-stat"><span class="k">训练档案</span><span class="v">{{ counts.model_training_records }}</span></div>
+                <div class="sys-stat"><span class="k">预警规则 / 记录</span><span class="v">{{ counts.alert_rules }} / {{ counts.alert_records }}</span></div>
+                <div class="sys-stat"><span class="k">插补记录</span><span class="v">{{ counts.imputation_records }}</span></div>
+                <div class="sys-stat"><span class="k">操作日志</span><span class="v">{{ counts.system_logs }}</span></div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><h3>维护操作</h3></div>
+            <div class="card-body">
+                <form id="backup-form" style="margin-bottom:0.8rem;">
+                    <div class="form-group">
+                        <label>备份说明（可选）</label>
+                        <input type="text" name="note" class="form-control" placeholder="如：例行周备份">
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-block">立即备份数据库</button>
+                </form>
+                <form id="log-clear-form">
+                    <div class="form-group">
+                        <label>日志清理（保留最近条数）</label>
+                        <input type="number" name="keep" value="200" min="50" max="1000" class="form-control">
+                    </div>
+                    <button type="submit" class="btn btn-outline btn-block">清理旧日志</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><h3>数据维护</h3></div>
+            <div class="card-body">
+                <p class="hint" style="font-size:0.76rem;color:var(--ink-3);margin-bottom:0.6rem;">
+                    生成近两年（去年初至今）三个测站的少量观测序列（径流 / 水位 / 降水，
+                    含少量缺测与异常点），便于体验质量检查、缺测插补与异常检测。
+                    会覆盖同日期同类型的现有记录。
+                </p>
+                <button id="btn-demo" class="btn btn-success btn-block">生成示例数据</button>
+                <div id="demo-msg" style="margin-top:0.5rem;font-size:0.78rem;color:var(--ink-2);"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 右栏：设置 / 备份 / 日志 -->
+    <div>
+        <div class="card">
+            <div class="card-header"><h3>系统参数设置</h3><span class="card-tools"><span class="tag tag-gray">保存后即时生效</span></span></div>
+            <div class="card-body">
+                <div class="form-row-2">
+                    <div class="form-group">
+                        <label>系统名称</label>
+                        <input type="text" id="set-system_name" class="form-control" value="{{ settings.system_name }}">
+                    </div>
+                    <div class="form-group">
+                        <label>季节周期（天）</label>
+                        <input type="number" id="set-seasonal_period" class="form-control" value="{{ settings.seasonal_period }}" min="4" max="365">
+                    </div>
+                    <div class="form-group">
+                        <label>训练最低质量分</label>
+                        <input type="number" id="set-min_quality_score" class="form-control" value="{{ settings.min_quality_score }}" min="0" max="100">
+                    </div>
+                    <div class="form-group">
+                        <label>预测置信水平</label>
+                        <input type="number" id="set-confidence_level" class="form-control" value="{{ settings.confidence_level }}" step="0.01" min="0.5" max="0.99">
+                    </div>
+                    <div class="form-group">
+                        <label>默认预测步长（天）</label>
+                        <input type="number" id="set-default_forecast_periods" class="form-control" value="{{ settings.default_forecast_periods }}" min="1" max="365">
+                    </div>
+                </div>
+                <button id="btn-save-settings" class="btn btn-primary">保存设置</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header"><h3>备份记录</h3><span class="card-tools" id="backup-count">{{ backups|length }} 份</span></div>
+            <div class="card-body">
+                {% if backups %}
+                <div class="table-wrapper"><table class="data-table">
+                <thead><tr><th>文件</th><th>大小</th><th>时间</th><th class="col-actions">操作</th></tr></thead>
+                <tbody>
+                {% for b in backups %}
+                <tr>
+                    <td>{{ b.file_name }}{% if b.note %}<div style="font-size:0.7rem;color:var(--ink-3);">{{ b.note }}</div>{% endif %}</td>
+                    <td class="num">{{ (b.file_size / 1024)|round(1) }} KB</td>
+                    <td>{{ b.created_at }}</td>
+                    <td class="col-actions">
+                        <a class="btn btn-sm btn-outline" href="/api/system/backups/download/{{ b.id }}">下载</a>
+                        <form method="post" action="/api/system/backups/delete/{{ b.id }}" style="display:inline;"
+                              onsubmit="return confirm('确认删除该备份？');">
+                            <button class="btn btn-sm btn-danger">删除</button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+                </tbody></table></div>
+                {% else %}
+                <div class="empty-state"><p>暂无备份</p></div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-header">
+                <h3>操作日志</h3>
+                <span class="card-tools">
+                    <select id="log-module" class="form-control" style="width:auto;display:inline-block;padding:0.2rem 0.5rem;font-size:0.76rem;">
+                        <option value="">全部模块</option>
+                        {% for m in modules %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+                    </select>
+                    <input type="text" id="log-keyword" class="form-control" style="width:140px;display:inline-block;padding:0.2rem 0.5rem;font-size:0.76rem;" placeholder="关键词…">
+                    <button id="btn-log-refresh" class="btn btn-sm btn-outline">查询</button>
+                </span>
+            </div>
+            <div class="card-body card-body-flush" id="log-box">
+                {% for log in logs %}
+                <div class="log-line">
+                    <span class="log-time">{{ log.created_at }}</span>
+                    <span class="log-mod">{{ log.module }}</span>
+                    <span class="log-act">{{ log.action }}</span>
+                    <span class="log-det">{{ log.detail }}</span>
+                </div>
+                {% else %}
+                <div class="empty-state"><p>暂无日志</p></div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+(function(){
+// 备份
+document.getElementById('backup-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const note = this.note.value;
+    const resp = await fetch('/api/system/backup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'note=' + encodeURIComponent(note),
+    });
+    const d = await resp.json();
+    if (resp.ok) { alert('备份成功：' + d.file_name + '（' + (d.file_size / 1024).toFixed(1) + ' KB）'); location.reload(); }
+    else alert(d.error || '备份失败');
+});
+
+// 日志清理
+document.getElementById('log-clear-form').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const keep = this.keep.value;
+    const resp = await fetch('/api/system/logs/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'keep=' + keep,
+    });
+    const d = await resp.json();
+    if (resp.ok) { alert('已清理，保留 ' + d.keep + ' 条'); location.reload(); }
+});
+
+// 设置保存
+document.getElementById('btn-save-settings').addEventListener('click', async function () {
+    const ids = ['system_name', 'seasonal_period', 'min_quality_score', 'confidence_level', 'default_forecast_periods'];
+    const body = {};
+    ids.forEach(id => { body[id] = document.getElementById('set-' + id).value; });
+    const resp = await fetch('/api/system/settings', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const d = await resp.json();
+    if (resp.ok) alert('设置已保存'); else alert(d.error || '保存失败');
+});
+
+// 日志查询
+document.getElementById('btn-log-refresh').addEventListener('click', async function () {
+    const module = document.getElementById('log-module').value;
+    const keyword = document.getElementById('log-keyword').value;
+    const resp = await fetch('/api/system/logs?module=' + encodeURIComponent(module) + '&keyword=' + encodeURIComponent(keyword));
+    const logs = await resp.json();
+    const box = document.getElementById('log-box');
+    if (!logs.length) { box.innerHTML = '<div class="empty-state"><p>无匹配日志</p></div>'; return; }
+    box.innerHTML = logs.map(l => `
+        <div class="log-line"><span class="log-time">${l.created_at}</span>
+        <span class="log-mod">${l.module}</span><span class="log-act">${l.action}</span>
+        <span class="log-det">${l.detail || ''}</span></div>`).join('');
+});
+
+// 示例数据
+document.getElementById('btn-demo').addEventListener('click', async function () {
+    if (!confirm('将生成近两年示例数据并覆盖同日期记录，确定继续？')) return;
+    const btn = this; btn.disabled = true; btn.textContent = '生成中…';
+    const msg = document.getElementById('demo-msg');
+    try {
+        const resp = await fetch('/api/data/demo', { method: 'POST' });
+        const d = await resp.json();
+        if (resp.ok) {
+            msg.innerHTML = '<span class="tag tag-green">完成</span> 已生成 ' + d.inserted + ' 条记录，缺测 ' + d.missing_days + ' 天。';
+            setTimeout(() => location.reload(), 1200);
+        } else { msg.textContent = d.error || '生成失败'; }
+    } catch (e) { msg.textContent = '请求异常：' + e.message; }
+    btn.disabled = false; btn.textContent = '生成示例数据';
+});
+
+// 系统状态
+fetch('/api/system/status').then(r => r.json()).then(d => {
+    document.getElementById('sys-dbsize').textContent = (d.db_size / 1024).toFixed(1) + ' KB';
+    document.getElementById('sys-backupcount').textContent = d.backup_count + ' 份';
+}).catch(() => {});
+})();
+</script>
+{% endblock %}
